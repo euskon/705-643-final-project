@@ -1,0 +1,79 @@
+\section{Experiment 2: 3D Exploration}
+\label{sec:results_exp2}
+\label{sec:results-3d}
+
+\paragraph{Setup.}
+Each sample is a $20 \times 20$\,m block of aircraft LiDAR centred on the foot of its wall,
+thinned to one point per 0.25\,m cube and resampled to 4,096 points. The labelled points are a
+strip of the face, 2.5\,m either side of the sample and up to the wall top (at most 48 points).
+Each point carries four channels: height above the local ground, verticality of its surface
+normal, planarity, and laser intensity ranked within the block. We fine-tune
+PointNet++ \cite{qi2017pointnetplusplus} and PointNeXt-S \cite{qian2022pointnext} with four
+strategies: from scratch, or from a backbone pretrained to segment ground, vegetation, steep
+terrain and cliff, either with the encoder frozen, with all layers trained at lower rates for
+earlier layers, or with gradual unfreezing \cite{howard2018ulmfit}. A sample's score is the mean
+predicted probability of climbable over its labelled points. Samples, splits and baselines are
+those of Section~\ref{sec:results_exp1}; each of the 8 runs uses one seed.
+Appendix~\ref{sec:appendix} gives the training details and the Horseshoe split tests.
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{AUROC of the 3D runs (single runs, leading zeros omitted). Test columns as in
+Table~\ref{tab:2d-auroc}.}
+\label{tab:3d-auroc}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{Test} \\
+\cmidrule(l){3-4}
+Run & Val & Auto-lab. & Hand-gath. \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{PointNet++}} \\
+\quad Scratch            & .752 & .724 & .754 \\
+\quad Gradual unfreezing & .729 & .679 & .676 \\
+\quad All layers         & .721 & .669 & .720 \\
+\quad Encoder frozen     & .704 & .710 & .683 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{PointNeXt-S}} \\
+\quad Scratch            & .751 & .688 & .670 \\
+\quad Encoder frozen     & .723 & .710 & .616 \\
+\quad All layers         & .708 & .705 & .603 \\
+\quad Gradual unfreezing & .675 & .717 & .683 \\
+\midrule
+Wall geometry            & .760 & .764 & .690 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.}
+No 3D run beats wall geometry on validation or the auto-labelled test (Table~\ref{tab:3d-auroc}:
+at best 0.752 and 0.724 against 0.760 and 0.764), so, like the 2D models, the networks add
+little beyond wall height and steepness. PointNet++ from scratch leads on the hand-gathered test
+(0.754 against 0.690), but its 95\% bootstrap interval is 0.62--0.87, the 8 runs range from
+0.60 to 0.75, and when part of Horseshoe is used for training and the rest for testing, both
+backbones fall below wall geometry (Appendix~\ref{sec:appendix}).
+
+Pretraining does not help: from scratch is the best strategy for both backbones on validation
+(0.752 and 0.751), and no pretrained run beats it on the hand-gathered test by 0.05 or more. The
+pretraining task itself is learned (cliff IoU 0.50 validation, 0.56 test), but where the cliffs
+are does not tell climbable rock from non-climbable rock: the pretrained cliff probability
+separates the hand-gathered classes with an AUROC of only 0.55. The two backbones are level
+(0.752 against 0.751 from scratch), and every run's best checkpoint comes from epochs 3--17, so
+the 1,729 training samples are few for these models.
+
+The best 3D and 2D models also match (0.752 against 0.754 on validation, 0.724 against 0.739 on
+the auto-labelled test). Finally, PointNet++ from scratch ranks the hand-gathered points well
+but at a 0.5 threshold calls only 28\% of the climbable ones climbable (95\% of the others are
+correct): scores drop in the new area, which we examine in Section~\ref{sec:results_exp3}.
+
+\paragraph{Next directions to try.}
+\begin{enumerate}
+\item \emph{Better non-climbable examples.} Checked against Horseshoe, the automatic negatives
+are right only 42--68\% of the time; this is now the main limit.
+\item \emph{More hand-labelled sites}, since with 70 points differences under about 0.1 cannot
+be ranked.
+\item \emph{Three seeds per run}, as for the 2D models.
+\item \emph{A pretraining task closer to climbing}, \eg predicting wall height or face shape.
+\item \emph{Full normal direction as input}, so the model can tell an overhang from a slab.
+\end{enumerate}

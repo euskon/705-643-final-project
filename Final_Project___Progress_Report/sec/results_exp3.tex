@@ -1,0 +1,70 @@
+\section{Experiment 3: Robustness Considerations}
+\label{sec:results_exp3}
+
+\paragraph{Current augmentation.}
+All 3D models, in pretraining and fine-tuning, use the standard point-cloud augmentations
+\cite{qi2017pointnetplusplus,qian2022pointnext}, redrawn each time a training block is loaded
+(Table~\ref{tab:3d-aug}). The block is rotated about the vertical axis by any angle, since a
+wall's direction says nothing about whether it is climbable, but never tilted, since gravity
+defines steepness. One scale factor is drawn for all three axes, so slope angles, which define
+the labels, are kept. Each coordinate gets small Gaussian noise, and the points that fill the
+4,096 slots, and their order, are drawn anew, always keeping every labelled point. The input
+channels are not changed: verticality and planarity do not depend on vertical-axis rotation or
+uniform scaling, and intensity is ranked within each block. Evaluation, including the
+hand-gathered points, uses a fixed point choice, no augmentation, and one forward pass.
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\caption{Augmentation of the 3D models. Random steps are redrawn each time a training block is
+loaded.}
+\label{tab:3d-aug}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Step & Training & Evaluation \\
+\midrule
+Point choice and order & random       & fixed per sample \\
+Scaling (all axes)     & $\times$0.9--1.1 & none \\
+Vertical-axis rotation & 0--360$^\circ$ & none \\
+Coordinate noise       & 3\,cm s.d., clip 12\,cm & none \\
+Re-centring            & yes          & yes \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Implemented, switched off}} \\
+\quad Point dropping      & \multicolumn{2}{l}{up to 40\% of unlabelled points} \\
+\quad Synthetic negatives & \multicolumn{2}{l}{walls squashed or laid back} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What it does not cover.}
+These augmentations simulate a wall facing another way, a slightly different size, and small
+position errors. They do not simulate how LiDAR surveys differ. Horseshoe Canyon, the
+hand-gathered test area, has a median spacing of 0.45\,m between neighbouring points, against
+0.31\,m over all areas, and steep rock is sparser still because the aircraft looks down at it.
+Trees in front of a wall leave gaps, and intensity varies by sensor. The drop in scores at
+Horseshoe (Section~\ref{sec:results-3d}: only 28\% of climbable points pass the 0.5 threshold,
+yet AUROC is 0.754) is consistent with such a shift. Two weaker points of the current setup:
+scaling changes the geometry but not the height-above-ground channel, and the synthetic
+negatives are off because reshaping a wall leaves its stored channels out of date, so the
+inputs would contradict the shape.
+
+\paragraph{Next directions to try.}
+\begin{enumerate}
+\item \emph{Corruption tests without retraining.} Following corruption benchmarks
+\cite{hendrycks2019imagenetc,ren2022modelnetc,kong2023robo3d}, score the 8 existing checkpoints
+on test blocks with points dropped (25--75\%), coarser thinning, patches removed, stronger noise
+and fixed rotations, mainly on the 276-sample auto-labelled test, which is large enough to show
+small drops.
+\item \emph{Test-time augmentation}: average each score over several rotations and scales, to
+check whether the single forward pass depends on direction.
+\item \emph{Survey-like training augmentation}: switch on point dropping, thin to sparser
+spacing at random, remove patches of points, and add mirror flips, as the 2D models use.
+\item \emph{Consistent scaling}: scale the height-above-ground channel with the geometry.
+\item \emph{Synthetic negatives with recomputed channels}, which target the main limit of
+Experiment~2, but which the model may learn to detect.
+\end{enumerate}
+Mixing two point clouds and local deformations \cite{kim2021pointwolf}, which make object
+classifiers more robust \cite{ren2022modelnetc}, are augmentations thatdo not fit well here: 
+they blur a label that belongs to one strip of one wall, or change the steepness and height 
+that decide it.

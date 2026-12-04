@@ -1,0 +1,10 @@
+# Phase 3b: backbone resnet34, head rate 2.0e-4 (backbone 0.1x), 5 m crop. Layer after phase0/reference.yaml.
+model:
+  arch: resnet34
+optimizer:
+  lr: 2.0e-4
+output:
+  dir: v4_improvement/phase3
+  tag: 3b-resnet34-lr2e-4
+data:
+  crop_m: 5

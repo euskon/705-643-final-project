@@ -1,0 +1,5 @@
+# Phase 5 shortlist: ResNet-18, 12 m crop, head rate 5e-4 = the Phase 0 reference (runs 0c-lr5e-4-wd0.05-*, seeds 0-2).
+# Layer after phase0/reference.yaml. Only the output location changes, for the extra seeds 3-4.
+output:
+  dir: v4_improvement/phase5
+  tag: 5-r18-12m

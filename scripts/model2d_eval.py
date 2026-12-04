@@ -39,7 +39,9 @@ def evaluate_run(run_dir: Path, device: str = "cuda") -> dict:
         x = torch.from_numpy(np.ascontiguousarray(images[sub["row"].to_numpy()])).to(device)
         parts.append(m2.predictions(sub, m2.predict(pipe, model, x)))
     res = m2.write_eval(run_dir, pd.concat(parts, ignore_index=True), {"run": run_dir.name, "pretrain": cfg.get("pretrain", "none"), "strategy": cfg["strategy"],
-                        "input": cfg["data"]["input"], "position_channel": cfg["data"]["position_channel"], "seed": cfg["seed"], "epoch": cfg["best_epoch"]})
+                        "input": cfg["data"]["input"], "position_channel": cfg["data"]["position_channel"], "seed": cfg["seed"], "epoch": cfg["best_epoch"],
+                        "tag": (cfg.get("output") or {}).get("tag"), "crop_m": cfg["data"].get("crop_m"), "arch": cfg["model"]["arch"], "input_size": cfg["model"]["input_size"], "no_maxpool": bool(cfg["model"].get("no_maxpool", False)),
+                        "ema": bool((cfg.get("ema") or {}).get("enabled")), "selection": (cfg.get("selection") or {}).get("rule", "val_loss")})
     s, h = res["splits"], res.get("horseshoe", {})
     log.info("%s | val AUROC %.3f hard %.3f | test AUROC %.3f hard %.3f | Horseshoe AUROC %.3f (%.3f-%.3f), hand Climb vs Nc %.3f",
              run_dir.name, s["val"].get("sample_auroc", np.nan), s["val"].get("sample_auroc_hard", np.nan), s["test"].get("sample_auroc", np.nan),

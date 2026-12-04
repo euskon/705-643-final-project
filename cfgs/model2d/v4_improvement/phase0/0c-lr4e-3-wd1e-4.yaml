@@ -1,0 +1,7 @@
+# 0c: learning rate / weight decay on setup C. Layer after 0b-C.yaml:
+#   --cfg cfgs/model2d/v4_improvement/phase0/0b-C.yaml --cfg <this file>
+optimizer:
+  lr: 4.0e-3
+  weight_decay: 1.0e-4
+output:
+  tag: 0c-lr4e-3-wd1e-4

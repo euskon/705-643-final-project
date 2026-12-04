@@ -1,0 +1,6 @@
+# Phase 2b: 5 m crop, network input 112. Layer after phase0/reference.yaml and phase2/2a-crop5m.yaml.
+model:
+  input_size: 112
+  no_maxpool: false
+output:
+  tag: 2b-crop5m-in112

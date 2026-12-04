@@ -1,0 +1,95 @@
+% 2D model results. Fragment: \input{} it into the results section; details in appendix_2d.tex.
+% Needs \usepackage{booktabs} and \usepackage{graphicx}; the figure file sits next to this one.
+% Two-column layout: the figure spans both columns (figure*); the table fits one column.
+% Replace \cite{rafique2022} and \ref{sec:results-3d} with the paper's own keys.
+% New cites: woo2023convnextv2 (Woo et al., ConvNeXt V2, CVPR 2023);
+% simonyan2014saliency (Simonyan et al., Deep Inside Convolutional Networks, ICLR workshop 2014).
+
+\subsection{2D Model: Top-Down LiDAR Images}
+\label{sec:results-2d}
+
+\paragraph{Setup.}
+As a lighter alternative to the point-cloud models, we convert each sample into a
+$20 \times 20$\,m top-down image of bare-earth elevation (0.5\,m cells) and feed its east and
+north gradients \cite{rafique2022} (Figure~\ref{fig:2d-input}) to a ResNet-18, trained from
+scratch, as a linear probe on ImageNet weights, or fully fine-tuned from ImageNet.
+Each setup is run with 3 seeds, checkpoints are chosen on validation, and all models share the
+samples and splits of the 3D models.
+Two no-training baselines score each sample by a single measure: \emph{max slope}, the steepest
+slope within 2.5\,m of the point, and \emph{terrain above point}, $1 - p$, where $p$ is the
+point's elevation relative to its image's range (0 at the lowest cell, 1 at the highest).
+Appendix~\ref{app:2d} gives the backbone and training details, a second input type, and full
+results.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{input_gradient_example.png}
+\caption{2D model input for one climbable test sample ($+$). (a)~Elevation. (b,~c)~The two
+input channels: east and north gradients (m/m, clipped at $\pm 4$). (d)~Slope with uphill
+arrows, for illustration only.}
+\label{fig:2d-input}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{AUROC (leading zeros omitted). 2D: 3-seed mean $\pm$ s.d.; 3D: single runs.
+Auto-lab.: 276 test samples labelled by rules. Hand-gath.: 70 points labelled on site, in an
+area unseen in training.}
+\label{tab:2d-auroc}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{Test} \\
+\cmidrule(l){3-4}
+Model & Val & Auto-lab. & Hand-gath. \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{2D, ResNet-18 on gradients}} \\
+\quad Full fine-tune         & $.754 \pm .014$ & .718 & $.653 \pm .066$ \\
+\quad Scratch                & $.744 \pm .006$ & .739 & $.618 \pm .016$ \\
+\quad Linear probe           & $.722 \pm .006$ & .702 & $.645 \pm .032$ \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{3D, point cloud}} \\
+\quad Best (PointNet++, scratch) & .752 & .724 & .754 \\
+\quad All 8 runs (range)         & .68--.75 & .67--.72 & .60--.75 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{No network}} \\
+\quad Wall geometry          & .760 & .764 & .690 \\
+\quad Terrain above point    & .701 & .717 & .658 \\
+\quad Max slope              & .665 & .643 & .566 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.}
+On validation and the auto-labelled test, the best 2D setups match the best 3D run
+(Table~\ref{tab:2d-auroc}: 0.754 and 0.739 against 0.752 and 0.724), and no model beats the
+wall-geometry baseline. On the hand-gathered test the best 3D run leads both the 2D models
+(0.653) and wall geometry (0.690) with 0.754, but with 70 points one run's 95\% bootstrap
+interval spans about $\pm 0.15$ and the 3D runs vary from 0.60 to 0.75, so the lead is not
+consistent (Section~\ref{sec:results-3d}). 
+
+All three 2D setups exceed max slope (0.72--0.75
+against 0.665 on validation), so they use more than local steepness. However, the
+terrain-above-point score, which needs no training, ties the best-validation 2D setup (full
+fine-tune) on both test sets (0.717 against 0.718 auto-labelled, 0.658 against 0.653
+hand-gathered). The 2D model therefore mostly measures how much terrain rises above the point, rather
+than telling climbable from non-climbable rock. 
+
+Seeds also matter: on the hand-gathered test,
+full fine-tune's seeds differ by 0.066 s.d.\ and its best-validation seed is its worst there,
+so we report seed means.
+
+\paragraph{Next directions to try.}
+\begin{enumerate}
+\item \emph{Smaller images.} A CNN with global pooling is largely translation invariant: it
+responds to a wall anywhere in the $20 \times 20$\,m image, not only at the point. A
+$5 \times 5$\,m image would restrict the input to the ground around the route start itself.
+\item \emph{Stronger augmentation.} Random crops and shifts could make the model less tied to
+how the auto-labelled samples are placed, and so narrow the gap between the auto-labelled and
+hand-gathered tests (0.718 against 0.653 for full fine-tune).
+\item \emph{A larger ResNet}, e.g.\ ResNet-50, to test whether capacity limits the 2D model.
+\item \emph{A different backbone}, ConvNeXt~V2 \cite{woo2023convnextv2}.
+\item \emph{Saliency maps} \cite{simonyan2014saliency}, to check which cells drive each
+prediction: the ground at the point, or the terrain rising above it.
+\end{enumerate}

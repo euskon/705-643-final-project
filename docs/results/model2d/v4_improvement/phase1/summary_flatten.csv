@@ -1,0 +1,17 @@
+group,flattened,auroc,auroc_std,mean_score,spearman_with_terrain_above
+Validation,none (as trained),0.774,0.004,0.539,0.73
+Validation,flat uphill,0.582,0.028,0.347,0.157
+Validation,flat downhill,0.728,0.01,0.606,0.517
+Validation,flat outside,0.569,0.042,0.411,0.069
+Validation,flat centre,0.767,0.003,0.579,0.725
+Validation,"flat uphill disc (2.5 m, 3.5 m off)",0.767,0.01,0.546,0.759
+Validation,"flat downhill disc (2.5 m, 3.5 m off)",0.782,0.004,0.519,0.707
+Validation,terrain above point (no model),0.706,0.0,0.725,1.0
+Red River Gorge test,none (as trained),0.741,0.024,0.515,0.765
+Red River Gorge test,flat uphill,0.606,0.029,0.356,0.255
+Red River Gorge test,flat downhill,0.677,0.019,0.529,0.597
+Red River Gorge test,flat outside,0.652,0.026,0.404,0.114
+Red River Gorge test,flat centre,0.738,0.014,0.535,0.773
+Red River Gorge test,"flat uphill disc (2.5 m, 3.5 m off)",0.751,0.009,0.529,0.788
+Red River Gorge test,"flat downhill disc (2.5 m, 3.5 m off)",0.751,0.032,0.481,0.737
+Red River Gorge test,terrain above point (no model),0.744,0.0,0.733,1.0

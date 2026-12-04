@@ -1,0 +1,4 @@
+method,seed 1/2 vs seed 0,random weights vs seed 0,trained vs input slope size
+Occlusion,0.416,0.344,0.377
+Integrated gradients,0.602,0.525,0.627
+SmoothGrad,0.091,0.033,

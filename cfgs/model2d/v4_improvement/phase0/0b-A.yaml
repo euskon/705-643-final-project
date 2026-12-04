@@ -1,0 +1,16 @@
+# Phase 0b run A: 20 m, old quarter turns + flips: EMA + new selection alone (vs the old V4 runs)
+# Merged after a strategy file (full_discriminative or scratch); learning rates stay at the strategy's.
+# See docs/results/model2d/v4_improvement/PLAN.md and phase0/README.md.
+data:
+  name: v4
+  crop_m: null
+augment: true
+ema:
+  enabled: true
+  decay: 0.999
+selection:
+  rule: val_auroc_ma
+  window: 3
+output:
+  dir: v4_improvement/phase0
+  tag: 0b-A

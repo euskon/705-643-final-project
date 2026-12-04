@@ -176,6 +176,19 @@ def rasterize_sample(cloud: AreaCloud, cx: float, cy: float, cfg: RasterConfig |
     return rasterize(c["xyz"], c["ground"], c["surface"], cx - half, cy - half, cfg)
 
 
+def max_shift_m(crop_m: float, size_m: float, res_m: float, any_angle: bool) -> float:
+    """Largest crop-centre shift (metres, in any direction) that keeps a crop inside the stored pixels.
+
+    Bilinear resampling can only use stored pixel *centres*, which reach
+    ``(size_m - res_m) / 2`` from the image centre (9.75 m for 20 m at 0.5 m).
+    The crop's own pixel centres reach ``(crop_m - res_m) / 2`` along an axis,
+    or ``(crop_m - res_m) / sqrt(2)`` at a corner once it can turn by any angle.
+    Negative = the crop does not fit even unshifted.
+    """
+    reach = (crop_m - res_m) / (math.sqrt(2) if any_angle else 2.0)
+    return (size_m - res_m) / 2 - reach
+
+
 def gradient(dem: np.ndarray, res_m: float) -> np.ndarray:
     """Two-channel elevation gradient of a north-up height image ``(..., H, W)``.
 

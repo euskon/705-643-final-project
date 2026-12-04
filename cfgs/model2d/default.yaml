@@ -11,6 +11,7 @@ data:
   samples_per_epoch: 4000     # class-balanced, confidence-weighted sampling with replacement (as 3D)
   min_confidence: 0.0
   exclude_sources: []         # e.g. [far_cliff] for ablations
+  crop_m: null                # side (m) of the square cut from the stored 20 m image; null = whole image. Val/test: centred crop
 
 # What happens before fine-tuning; also picks the run folder (crag/model2d_train.py run_dir):
 #   none        -> runs/model2d/<data.name>/no_pseudolabel/  ImageNet weights (model.pretrained), or random for scratch
@@ -18,9 +19,11 @@ data:
 pretrain: none
 
 model:
-  arch: resnet18             # any torchvision ResNet (resnet34, resnet50, ...)
+  arch: resnet18             # any torchvision ResNet (resnet34, resnet50, ...), or timm:<name> (e.g. timm:convnextv2_atto.fcmae_ft_in1k)
+  drop_path: 0.0              # stochastic depth, timm models only
   pretrained: true            # ImageNet weights; false = random init
   input_size: 224             # 40 x 40 images are enlarged to this before the network
+  no_maxpool: false           # true = drop the ResNet's first max-pool (one fewer halving; for small crops)
   position_init_std: 0.001    # first-layer weights of the position channel start this small
 
 freeze: []                    # parts frozen: backbone / head
@@ -28,7 +31,10 @@ lr_mult:
   backbone: 1.0
   head: 1.0
 
-augment: true                 # random rotation by 90 deg steps + mirror flip, before the gradient is taken
+augment: true                 # random rotation by 90 deg steps + mirror flip, before the gradient is taken. Or a dict (v4_improvement):
+#   augment: {rotate: any, flip: true, shift_frac: 0.125, stretch: [0.7, 1.3]}
+#     rotate: none | quarter | any; shift_frac: max crop-centre shift as a share of the crop side (any direction);
+#     stretch: heights x U(low, high). Crop + shift + rotation must stay inside the stored pixels (crag/model2d_raster.max_shift_m)
 batch_size: 16                # = 3D effective batch (8 x grad accumulation 2)
 epochs: 40
 use_amp: true
@@ -39,6 +45,15 @@ warmup_epochs: 2
 min_lr: 1.0e-6
 grad_norm_clip: 10
 checkpoint:
-  min_delta: 0.001            # best.pt only when val loss drops by more than this
-early_stop_patience: 10
+  min_delta: 0.001            # best.pt only when the selection value improves by more than this
+early_stop_patience: 10       # epochs without a new best selection value
+selection:
+  rule: val_loss              # val_loss = lowest validation loss | val_auroc_ma = highest mean val AUROC over the last `window` epochs
+  window: 3
+ema:
+  enabled: false              # true = validate, pick and save a moving average of the weights (timm ModelEmaV3, decay ramps k/(k+1))
+  decay: 0.999
+output:
+  dir: null                   # run folder under runs/model2d/ (e.g. v4_improvement/phase0); null = <data.name>/<pretrain group>
+  tag: null                   # run name <tag>-<strategy>-s<seed> (e.g. 0b-C); null = <input>-<strategy>[-nopos]-s<seed>
 seed: 0

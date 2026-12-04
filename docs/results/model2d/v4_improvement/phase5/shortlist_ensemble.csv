@@ -1,0 +1,5 @@
+setup,n_seeds,val_auroc,rrg_auroc,hcr_all_auroc,hcr_hand_auroc,hcr_hm_auroc
+"ResNet-18, 12 m",5,0.777,0.7463,0.6092,0.611,0.6
+"ResNet-18, 5 m",5,0.7378,0.7235,0.645,0.682,0.6708
+"ConvNeXt V2 nano, 12 m",5,0.7683,0.7653,0.6042,0.608,0.5819
+"Start: old V4 ResNet-18, 20 m",3,0.774,0.7365,0.6367,0.678,0.6889

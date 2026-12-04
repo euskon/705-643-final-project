@@ -32,6 +32,7 @@ def main() -> None:
     ap.add_argument("--strategies", default="full_discriminative,linear_probe,scratch")
     ap.add_argument("--seeds", default="0,1,2")
     ap.add_argument("--data", default="v3", help="dataset version: data/raster/<data> -> runs/model2d/<data>/")
+    ap.add_argument("--cfg", action="append", default=[], help="extra config file for every run (repeatable), e.g. a phase variant")
     ap.add_argument("--extra", nargs="*", default=[], help="key=value overrides for every run")
     args = ap.parse_args()
 
@@ -40,15 +41,16 @@ def main() -> None:
         for strat in parse_list(args.strategies):
             for seed in parse_list(args.seeds):
                 ov = [f"data.name={args.data}", f"data.input={inp}", f"seed={seed}", *args.extra]
-                cfg = m2.load_cfg(strat, ov)
+                cfg = m2.load_cfg(strat, ov, args.cfg)
                 name = m2.run_name(cfg)
                 if (m2.run_dir(cfg) / "eval_best.json").exists():
                     print(f"skip {name} (done)")
                     continue
                 print(f"=== {name}", flush=True)
-                if subprocess.call([sys.executable, str(SCRIPTS / "model2d_train.py"), "--strategy", strat, *ov]) != 0:
+                if subprocess.call([sys.executable, str(SCRIPTS / "model2d_train.py"), "--strategy", strat, *[a for c in args.cfg for a in ("--cfg", c)], *ov]) != 0:
                     failed.append(name)
-    subprocess.call([sys.executable, str(SCRIPTS / "model2d_compare.py"), "--data", args.data])
+    out_dir = (m2.load_cfg("scratch", [f"data.name={args.data}", *args.extra], args.cfg).get("output") or {}).get("dir")
+    subprocess.call([sys.executable, str(SCRIPTS / "model2d_compare.py"), "--data", args.data, *(["--runs", out_dir] if out_dir else [])])
     if failed:
         print("FAILED:", ", ".join(failed))
         sys.exit(1)

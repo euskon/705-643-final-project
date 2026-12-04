@@ -1,0 +1,20 @@
+# Phase 0 frozen reference (chosen on validation in 0c): setup C + full fine-tune head rate 5e-4
+# (backbone 0.1x, from the strategy file) + weight decay 0.05. Use with --strategy full_discriminative.
+# Later phases layer their one change on top of this file. Runs of this exact setting: 0c-lr5e-4-wd0.05-*.
+# See docs/results/model2d/v4_improvement/phase0/README.md.
+data:
+  name: v4
+  crop_m: 12
+augment: {rotate: any, flip: true, shift_frac: 0.125, stretch: [0.7, 1.3]}
+ema:
+  enabled: true
+  decay: 0.999
+selection:
+  rule: val_auroc_ma
+  window: 3
+optimizer:
+  lr: 5.0e-4
+  weight_decay: 0.05
+output:
+  dir: v4_improvement/phase0
+  tag: ref

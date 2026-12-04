@@ -3,6 +3,11 @@
 
     python scripts/model2d_compare.py                  # v3 -> runs/model2d/v3/comparison.csv
     python scripts/model2d_compare.py --data v4        # v4 -> runs/model2d/v4/comparison.csv
+    python scripts/model2d_compare.py --data v4 --runs v4_improvement/phase0   # -> runs/model2d/v4_improvement/phase0/comparison.csv
+
+``--runs`` reads every ``eval_best.json`` anywhere under ``runs/model2d/<runs>/``
+(runs and baselines written with ``output.dir`` / ``--out``) instead of
+``runs/model2d/<data>/<group>/<run>/``; ``--data`` still picks the 3D table.
 
 Rows: every ``runs/model2d/<data>/<group>/<run>/eval_best.json``, then the 2D
 configurations averaged over seeds (mean +- std), then the 3D runs from
@@ -48,18 +53,20 @@ COLS = ["val_auroc", "val_auroc_hard", "test_auroc", "test_auroc_hard", "rrg_aur
 GROUP_TO_PRETRAIN = {**{g: stage for stage, g in m2.PRETRAIN_GROUPS.items()}, m2.BASELINES: "baseline"}
 
 
-def rows_2d(data: str) -> pd.DataFrame:
+def rows_2d(data: str, runs: str | None = None) -> pd.DataFrame:
     rows = []
-    for p in sorted(m2.runs_root(data).glob("*/*/eval_best.json")):
+    paths = sorted((m2.RUNS_DIR / runs).rglob("eval_best.json")) if runs else sorted(m2.runs_root(data).glob("*/*/eval_best.json"))
+    for p in paths:
         group = p.parent.parent.name
-        if group not in GROUP_TO_PRETRAIN:
+        if not runs and group not in GROUP_TO_PRETRAIN:
             continue
         r = json.loads(p.read_text())
         s, h = r["splits"], r.get("horseshoe", {})
         test = s.get("test", {})
         rows.append({
-            "model": "2D", "pretrain": r.get("pretrain", GROUP_TO_PRETRAIN[group]),
-            "run": r.get("run", p.parent.name), "input": r.get("input"), "strategy": r.get("strategy"),
+            "model": "2D", "pretrain": r.get("pretrain", GROUP_TO_PRETRAIN.get(group)),
+            "run": r.get("run", p.parent.name), "tag": r.get("tag"), "input": r.get("input"), "strategy": r.get("strategy"),
+            "crop_m": r.get("crop_m"), "arch": r.get("arch"), "ema": r.get("ema"), "selection": r.get("selection"),
             "position": r.get("position_channel"), "seed": r.get("seed"), "epoch": r.get("epoch"),
             "val_auroc": s.get("val", {}).get("sample_auroc"), "val_auroc_hard": s.get("val", {}).get("sample_auroc_hard"),
             "test_auroc": test.get("sample_auroc"), "test_auroc_hard": test.get("sample_auroc_hard"),
@@ -96,13 +103,14 @@ def rows_3d(data: str) -> pd.DataFrame:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default="v3", help="dataset version: runs/model2d/<data>/ and docs/results/<data>/")
-    ap.add_argument("--out", type=Path, help="default: runs/model2d/<data>/comparison.csv")
+    ap.add_argument("--runs", help="read runs under runs/model2d/<runs>/ (e.g. v4_improvement/phase0) instead of runs/model2d/<data>/")
+    ap.add_argument("--out", type=Path, help="default: runs/model2d/<runs or data>/comparison.csv")
     args = ap.parse_args()
-    out = args.out or m2.runs_root(args.data) / "comparison.csv"
+    out = args.out or (m2.RUNS_DIR / args.runs if args.runs else m2.runs_root(args.data)) / "comparison.csv"
     pd.set_option("display.width", 260)
     pd.set_option("display.max_columns", 30)
 
-    d2, d3 = rows_2d(args.data), rows_3d(args.data)
+    d2, d3 = rows_2d(args.data, args.runs), rows_3d(args.data)
     if len(d2):
         d2 = d2.dropna(axis=1, how="all")
         print(f"2D runs and baselines on {args.data} (sorted by validation AUROC):")
@@ -110,7 +118,8 @@ def main() -> None:
         trained = d2[d2["strategy"] != "baseline"]
         if len(trained):
             cols = [c for c in COLS if c in trained]
-            g = trained.groupby(["pretrain", "input", "strategy", "position"])[cols]
+            keys = [k for k in ["tag", "pretrain", "input", "strategy", "position", "crop_m", "arch", "ema", "selection"] if trained[k].notna().any()]
+            g = trained.groupby(keys, dropna=False)[cols]
             agg = g.mean().round(3).astype(str) + " +- " + g.std().fillna(0).round(3).astype(str)
             agg.insert(0, "seeds", g.size())
             print("\n2D configurations, mean +- std over seeds:")

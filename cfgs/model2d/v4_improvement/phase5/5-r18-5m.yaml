@@ -1,0 +1,7 @@
+# Phase 5 shortlist: ResNet-18, 5 m crop, head rate 5e-4 = Phase 2 2a-crop5m (seeds 0-2).
+# Layer after phase0/reference.yaml. Extra seeds 3-4.
+data:
+  crop_m: 5
+output:
+  dir: v4_improvement/phase5
+  tag: 5-r18-5m

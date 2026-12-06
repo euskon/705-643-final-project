@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, balanced_accuracy_score, f1_score, precision_score, recall_score, roc_auc_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -63,7 +63,15 @@ def features(name: str) -> pd.DataFrame:
             own = np.isin(l, (0, 1))
             h = float(p[:, 2].max()) if len(p) else 0.0
             z = p[own, 2]
-            row = {"i": r.Index, "n_lab": int(own.sum()), "block_height": h, "rock_share": float(np.isin(l, (0, 1, 3, 4, -1)).mean())}
+            # True cliff-point share in the block (never use l != 2: block_codes sets l == -1
+            # on cliff points within 7.5 m of known_tree routes, which leaks positive labels).
+            if hasattr(r, "n_cliff_block") and pd.notna(r.n_cliff_block):
+                rs = float(r.n_cliff_block) / max(len(l), 1)
+            elif "vert" in chans:
+                rs = float((f[:, chans.index("vert")] <= 0.5).mean()) if len(l) else 0.0
+            else:
+                rs = float(getattr(r, "steep_frac", np.nan))
+            row = {"i": r.Index, "n_lab": int(own.sum()), "block_height": h, "rock_share": rs}
             if own.any():
                 row.update(lab_z_med=float(np.median(z)), lab_z_span=float(z.max() - z.min()), lab_rel_height=float(np.median(z) / max(h, 1e-6)),
                            lab_xy_dist=float(np.median(np.hypot(p[own, 0], p[own, 1]))))
@@ -104,9 +112,31 @@ def fit_score(df: pd.DataFrame, cols: list[str], sets: dict) -> dict:
         return {}
     X = df[cols].astype(float).fillna(df[cols].astype(float).median())
     tr = df["split"] == "train"
-    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)).fit(X[tr], df.loc[tr, "label"])
+    # Class-balanced logistic regression so 0.50 is a balanced prior threshold; also tune threshold on val
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, class_weight="balanced")).fit(X[tr], df.loc[tr, "label"])
     s = model.predict_proba(X)[:, 1]
-    return {"columns": cols, **{k: boot_auc(df.loc[m, "label"], s[m.to_numpy()]) for k, m in sets.items() if m.any()}}
+    val_m = sets.get("val")
+    th_val = 0.5
+    if val_m is not None and val_m.any() and df.loc[val_m, "label"].nunique() == 2:
+        yv, sv = df.loc[val_m, "label"].to_numpy(), s[val_m.to_numpy()]
+        ths = np.linspace(0.05, 0.95, 181)
+        th_val = float(ths[int(np.argmax([balanced_accuracy_score(yv, sv >= t) for t in ths]))])
+
+    def full_eval(m):
+        y_sub, s_sub = df.loc[m, "label"].to_numpy(), s[m.to_numpy()]
+        d = boot_auc(y_sub, s_sub)
+        if len(np.unique(y_sub)) == 2:
+            d["ap"] = round(float(average_precision_score(y_sub, s_sub)), 3)
+            for tag, th in (("", 0.5), ("_cal", th_val)):
+                pred = s_sub >= th
+                d[f"acc{tag}"] = round(float(accuracy_score(y_sub, pred)), 3)
+                d[f"bal_acc{tag}"] = round(float(balanced_accuracy_score(y_sub, pred)), 3)
+                d[f"precision{tag}"] = round(float(precision_score(y_sub, pred, zero_division=0)), 3)
+                d[f"recall{tag}"] = round(float(recall_score(y_sub, pred, zero_division=0)), 3)
+                d[f"f1{tag}"] = round(float(f1_score(y_sub, pred, zero_division=0)), 3)
+        return d
+
+    return {"columns": cols, "val_opt_threshold": round(th_val, 3), **{k: full_eval(m) for k, m in sets.items() if m.any()}}
 
 
 def main() -> None:
@@ -133,18 +163,18 @@ def main() -> None:
         chans[c[3:]] = {"label": lab, "area_hcr_vs_rrg": area, "flag_area_identifier": bool(flag)}
     res["channels"] = chans
     a = res["group_A"]
-    res["group_A_pass"] = all(v.get("auroc") is None or 0.45 <= v["auroc"] <= 0.55 or (v["lo"] <= 0.5 <= v["hi"]) for k, v in a.items() if k != "columns")
+    res["group_A_pass"] = all(v.get("auroc") is None or 0.45 <= v["auroc"] <= 0.55 or (v["lo"] <= 0.5 <= v["hi"]) for k, v in a.items() if isinstance(v, dict))
     (dataset_dir(args.name) / "leak_test.json").write_text(json.dumps(res, indent=1))
     print(f"leak test {args.name}: {len(df)} samples")
     for g in ("group_A", "group_B"):
         print(f"\n{g} ({', '.join(res[g].get('columns', []))})")
         for k, v in res[g].items():
-            if k != "columns":
-                print(f"  {k:18s} AUROC {v['auroc']}  [{v.get('lo')}, {v.get('hi')}]  n={v['n']}")
+            if isinstance(v, dict):
+                print(f"  {k:18s} AUROC {v['auroc']}  [{v.get('lo')}, {v.get('hi')}]  Acc={v.get('acc')} Prec={v.get('precision')} F1={v.get('f1')} | cal_F1={v.get('f1_cal')}  n={v['n']}")
     print("\nsingle numbers (AUROC):")
     print(pd.DataFrame(single).T.to_string())
     if "group_B_climb_vs_far_cliff" in res:
-        print("\nclimbable vs far cliff, group B:", {k: v["auroc"] for k, v in res["group_B_climb_vs_far_cliff"].items() if k != "columns"})
+        print("\nclimbable vs far cliff, group B:", {k: v["auroc"] for k, v in res["group_B_climb_vs_far_cliff"].items() if isinstance(v, dict)})
     print("\nchannels:", json.dumps(chans))
     print("\ngroup A within 0.45-0.55 (or range includes 0.5):", "PASS" if res["group_A_pass"] else "FAIL - a rule still differs by label")
 

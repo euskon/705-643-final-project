@@ -1,0 +1,12 @@
+# V4.1 PointNeXt-S - Full Discriminative LR (encoder 0.15x, decoder 0.5x, adapted stem & head 1.0x).
+init:
+  arch: runs/pretrain/pointnext-s
+  weights: runs/pretrain/pointnext-s/backbone.pt
+freeze: []
+optimizer:
+  lr: 5.0e-4
+lr_mult:
+  encoder: 0.15
+  decoder: 0.5
+  head: 1.0
+epochs: 25

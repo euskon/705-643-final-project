@@ -1,0 +1,8 @@
+# V4.1 PointNet++ - Decoder + Head (encoder frozen except warm-adapted SA0/FP0 layers).
+init:
+  arch: runs/pretrain/pointnet2
+  weights: runs/pretrain/pointnet2/backbone.pt
+freeze: [encoder]
+optimizer:
+  lr: 1.0e-3
+epochs: 25

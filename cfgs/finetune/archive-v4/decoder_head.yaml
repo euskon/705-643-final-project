@@ -1,0 +1,5 @@
+# Archived V4 Strategy B - freeze encoder, train decoder + head.
+freeze: [encoder]
+optimizer:
+  lr: 1.0e-3
+epochs: 40

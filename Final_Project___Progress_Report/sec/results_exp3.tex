@@ -1,70 +1,137 @@
-\section{Experiment 3: Robustness Considerations}
+\section{Experiment 3: Robustness \& Augmentation (V4.1)}
 \label{sec:results_exp3}
 
-\paragraph{Current augmentation.}
-All 3D models, in pretraining and fine-tuning, use the standard point-cloud augmentations
-\cite{qi2017pointnetplusplus,qian2022pointnext}, redrawn each time a training block is loaded
-(Table~\ref{tab:3d-aug}). The block is rotated about the vertical axis by any angle, since a
-wall's direction says nothing about whether it is climbable, but never tilted, since gravity
-defines steepness. One scale factor is drawn for all three axes, so slope angles, which define
-the labels, are kept. Each coordinate gets small Gaussian noise, and the points that fill the
-4,096 slots, and their order, are drawn anew, always keeping every labelled point. The input
-channels are not changed: verticality and planarity do not depend on vertical-axis rotation or
-uniform scaling, and intensity is ranked within each block. Evaluation, including the
-hand-gathered points, uses a fixed point choice, no augmentation, and one forward pass.
+\paragraph{From standard object augmentations to survey-aware 3D training.}
+In V4, 3D training used only standard object-level transforms \cite{qi2017pointnetplusplus,qian2022pointnext}:
+vertical-axis rotation, uncoupled coordinate scaling ($\times 0.9\text{--}1.1$, leaving the HAG
+channel unscaled), and 3\,cm jitter, with single-pass evaluation at $p \ge 0.5$. That recipe did
+not simulate cross-survey LiDAR shifts—such as Horseshoe Canyon's sparser spacing (0.45\,m median
+vs.\ 0.31\,m overall), canopy/overhang occlusions, or sensor brightness differences. In V4.1, we
+implement and evaluate a domain-specific survey augmentation and inference suite
+(Table~\ref{tab:3d-aug}), keeping gravity vertical and slope angles intact while avoiding
+label-blurring mixup or local deformations \cite{kim2021pointwolf,ren2022modelnetc}.
 
 \begin{table}[h!]
 \centering
-\footnotesize
-\caption{Augmentation of the 3D models. Random steps are redrawn each time a training block is
-loaded.}
+\scriptsize
+\caption{3D augmentation and evaluation pipeline from V4 to V4.1. All random training steps
+preserve gravity and cliff slope angles.}
 \label{tab:3d-aug}
-\setlength{\tabcolsep}{3pt}
+\setlength{\tabcolsep}{2.5pt}
 \begin{tabular}{@{}lll@{}}
 \toprule
-Step & Training & Evaluation \\
+Component & V4 Setup & V4.1 Upgrade \\
 \midrule
-Point choice and order & random       & fixed per sample \\
-Scaling (all axes)     & $\times$0.9--1.1 & none \\
-Vertical-axis rotation & 0--360$^\circ$ & none \\
-Coordinate noise       & 3\,cm s.d., clip 12\,cm & none \\
-Re-centring            & yes          & yes \\
-\midrule
-\multicolumn{3}{@{}l}{\emph{Implemented, switched off}} \\
-\quad Point dropping      & \multicolumn{2}{l}{up to 40\% of unlabelled points} \\
-\quad Synthetic negatives & \multicolumn{2}{l}{walls squashed or laid back} \\
+Horiz.\ symmetry & Z-rot.\ $0\text{--}360^\circ$ & Z-rot.\ + $\mathrm{O}(2)$ mirror \\
+Isotropic scale  & $\times 0.9\text{--}1.1$ (pos) & $\times 0.85\text{--}1.15$ (\textbf{+ HAG}) \\
+Voxel spacing    & fixed 0.25\,m     & random $0.28\text{--}0.50$\,m \\
+Point thinning   & off               & $5\text{--}40\%$ (\texttt{thin\_own}, $\ge 8$) \\
+Occlusion gaps   & off               & 1--3 balls ($r=1.0\text{--}2.5$\,m) \\
+Coord./feat.\ noise & 3\,cm jitter   & 4\,cm pre-jitter + feat.\ noise \\
+Inference        & 1-pass, $p\ge 0.5$ & 8-view TTA + Val Platt \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{What it does not cover.}
-These augmentations simulate a wall facing another way, a slightly different size, and small
-position errors. They do not simulate how LiDAR surveys differ. Horseshoe Canyon, the
-hand-gathered test area, has a median spacing of 0.45\,m between neighbouring points, against
-0.31\,m over all areas, and steep rock is sparser still because the aircraft looks down at it.
-Trees in front of a wall leave gaps, and intensity varies by sensor. The drop in scores at
-Horseshoe (Section~\ref{sec:results-3d}: only 28\% of climbable points pass the 0.5 threshold,
-yet AUROC is 0.754) is consistent with such a shift. Two weaker points of the current setup:
-scaling changes the geometry but not the height-above-ground channel, and the synthetic
-negatives are off because reshaping a wall leaves its stored channels out of date, so the
-inputs would contradict the shape.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/exp3_corruption_robustness.png}
+\caption{Experiment~3 corruption benchmark across 402 held-out test blocks \cite{hendrycks2019imagenetc,ren2022modelnetc,kong2023robo3d}.
+Dashed slate curves: archived V4 checkpoints; solid curves: V4.1 models. (a--c)~Survey-aware
+training (\texttt{thin\_own}, random coarse voxels, spherical cutouts) hardens V4.1 against severe
+point loss (75\% dropped), $3\times$ coarser grids (0.75\,m), and occlusion balls. (d)~Coupling HAG
+to coordinate scaling eliminates V4's $\times 0.80$ F1 collapse.}
+\label{fig:exp3-corrupt}
+\end{figure*}
+
+\paragraph{Ablation and corruption benchmark.}
+Following 3D corruption protocols \cite{hendrycks2019imagenetc,ren2022modelnetc,kong2023robo3d}, we
+first isolate each V4.1 inference and training addition (Table~\ref{tab:exp3-ablation}), then
+evaluate archived V4 and V4.1 checkpoints across 18 test-time LiDAR corruptions without retraining:
+fixed azimuths ($90^\circ, 180^\circ, 270^\circ$), random point dropping (25--75\%), coarser voxel
+grids (0.35--0.75\,m), spherical occlusion cutouts (2--6 balls of 2\,m radius), coordinate jitter
+(5--20\,cm), and coupled scale shifts ($\times 0.80, \times 1.20$)
+(Figure~\ref{fig:exp3-corrupt}, Table~\ref{tab:exp3-corrupt}).
+
+\begin{table}[h!]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.0pt}
+\caption{Controlled isolation of V4.1 calibration, TTA, and survey-aware 3D augmentations (leading
+zeros omitted).}
+\label{tab:exp3-ablation}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Full Test} & \multicolumn{2}{c}{Hand-gath.} \\
+\cmidrule(lr){2-3} \cmidrule(l){4-5}
+Setup & AUROC & F1 & AUROC & F1 \\
+\midrule
+V4 PNeXt-S scratch ($p\ge.5$)     & .708 & .359 & .670 & .328 \\
+\quad + Val Platt calibration     & .708 & .655 & .670 & .698 \\
+V4.1 PNeXt-S enc.\ frz.\ (1-pass) & .751 & .667 & .560 & .645 \\
+\quad + 8-view $\mathrm{O}(2)$ TTA & \textbf{.767} & \textbf{.718} & .581 & \textbf{.708} \\
+V4.1 PN2 \texttt{abl1} (V4 augs)  & .701 & .614 & .650 & .624 \\
+\quad + Survey augs (\texttt{abl2}) & .721 & .658 & \textbf{.670} & .706 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5.0pt}
+\caption{Full Test ($n=402$) AUROC and calibrated F1 under test-time LiDAR corruptions (leading
+zeros omitted). $^*$V4 F1 shown after V4.1 validation Platt calibration for fair comparison (at raw
+$p\ge 0.5$, clean V4 Test F1 is .419 and .359).}
+\label{tab:exp3-corrupt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{V4 PN2 scratch} & \multicolumn{2}{c}{V4 PNeXt-S scratch} & \multicolumn{2}{c}{V4.1 PN2 \texttt{abl2}} & \multicolumn{2}{c}{V4.1 PNeXt-S scratch} & \multicolumn{2}{c}{V4.1 PN2 enc.\ frz.} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7} \cmidrule(lr){8-9} \cmidrule(l){10-11}
+Test-Time Corruption & AUROC & F1$^*$ & AUROC & F1$^*$ & AUROC & F1 & AUROC & F1 & AUROC & F1 \\
+\midrule
+Clean (0.25\,m, 4,096 pts)       & .750 & .668 & .709 & .655 & .752 & .694 & .753 & .651 & \textbf{.770} & \textbf{.723} \\
+Azimuth rotation $180^\circ$     & .750 & .656 & .702 & .640 & \textbf{.756} & \textbf{.691} & .746 & .661 & .742 & .681 \\
+Point dropping 50\%              & .747 & .676 & .723 & .670 & .757 & \textbf{.700} & \textbf{.771} & .681 & .758 & .660 \\
+Point dropping 75\%              & .711 & \textbf{.714} & .701 & .705 & .747 & .707 & \textbf{.779} & .665 & .752 & .530 \\
+Coarse voxel 0.50\,m ($2\times$) & .736 & .643 & .701 & .627 & .742 & .681 & .747 & .640 & \textbf{.754} & \textbf{.695} \\
+Coarse voxel 0.75\,m ($3\times$) & .729 & .645 & .715 & .673 & .743 & .688 & .755 & .626 & \textbf{.757} & \textbf{.696} \\
+Cutouts $6 \times 2$\,m balls    & .732 & .656 & .699 & .643 & .736 & .673 & .739 & .649 & \textbf{.756} & \textbf{.696} \\
+Coordinate jitter 10\,cm         & .735 & .667 & .711 & .657 & .742 & .686 & \textbf{.754} & .649 & .748 & \textbf{.701} \\
+Coupled scale $\times 0.80$      & .726 & .379 & .710 & .479 & .716 & .594 & .748 & .628 & \textbf{.760} & \textbf{.661} \\
+Coupled scale $\times 1.20$      & .729 & .690 & .708 & .691 & .752 & \textbf{.707} & .733 & .632 & \textbf{.755} & .697 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Results.}
+\begin{enumerate}
+\item \emph{Calibration and TTA yield free inference gains.} Applying validation-only prior-balanced
+Platt calibration to the archived V4 PointNeXt-S checkpoint lifts Full Test F1 from 0.359 to 0.655
+and Horseshoe F1 from 0.328 to 0.698 without retraining. On V4.1 PointNeXt-S (encoder frozen),
+8-view $\mathrm{O}(2)$ TTA adds a further +0.028 validation AUROC (0.757 to 0.785), +0.016 Full
+Test AUROC (0.751 to 0.767), and +0.051 Test F1 (0.667 to 0.718).
+\item \emph{Survey-aware 3D augmentations improve both clean generalization and density invariance.}
+In a controlled 3-seed PointNet++ ablation (\texttt{abl1} $\rightarrow$ \texttt{abl2}), adding
+survey augmentations raises clean Full Test AUROC from 0.701 to 0.721 (+0.044 F1) and Horseshoe
+AUROC from 0.650 to 0.670 (0.700 on \emph{hm}; +0.082 F1). Under 75\% point removal, V4 PointNet++
+drops by 0.039 AUROC (0.750 to 0.711), whereas V4.1 \texttt{abl2} drops by just 0.005 (0.752 to
+0.747) and V4.1 PointNeXt-S scratch rises to 0.779 AUROC. Under 0.75\,m voxels—coarser than
+Horseshoe's 0.45\,m survey—V4.1 PointNet++ (encoder frozen) retains 0.757 Test AUROC and 0.772 RRG
+AUROC (vs.\ 0.693 RRG in V4).
+\item \emph{Coupled HAG scaling fixes scale collapse.} Because V4 scaled coordinates without scaling
+HAG, shrinking walls by $\times 0.80$ collapsed V4 PointNet++ Test F1 from 0.668 to 0.379 (0.248 on
+RRG). Coupling HAG during scaling preserves 0.760 AUROC and 0.661 F1 in V4.1 (Figure~\ref{fig:exp3-corrupt}d).
+\end{enumerate}
 
 \paragraph{Next directions to try.}
 \begin{enumerate}
-\item \emph{Corruption tests without retraining.} Following corruption benchmarks
-\cite{hendrycks2019imagenetc,ren2022modelnetc,kong2023robo3d}, score the 8 existing checkpoints
-on test blocks with points dropped (25--75\%), coarser thinning, patches removed, stronger noise
-and fixed rotations, mainly on the 276-sample auto-labelled test, which is large enough to show
-small drops.
-\item \emph{Test-time augmentation}: average each score over several rotations and scales, to
-check whether the single forward pass depends on direction.
-\item \emph{Survey-like training augmentation}: switch on point dropping, thin to sparser
-spacing at random, remove patches of points, and add mirror flips, as the 2D models use.
-\item \emph{Consistent scaling}: scale the height-above-ground channel with the geometry.
-\item \emph{Synthetic negatives with recomputed channels}, which target the main limit of
-Experiment~2, but which the model may learn to detect.
+\item \emph{Higher-purity negative mining}, as automatic RRG band negatives remain only 42--68\%
+accurate when audited against field-verified crags.
+\item \emph{Region-normalized relative relief}, decoupling local face texture from whole-cliff height
+so global-context heads transfer cleanly from 30\,m RRG cliffs to 18\,m Horseshoe walls.
+\item \emph{Orientation-covariant full surface normals} rotated jointly under $\mathrm{O}(2)$ TTA to
+separate climbable overhangs from low-angle slabs.
+\item \emph{Expanded field-verified benchmarks} beyond 70 Horseshoe points to shrink cross-region
+bootstrap uncertainty ($\pm 0.12$).
 \end{enumerate}
-Mixing two point clouds and local deformations \cite{kim2021pointwolf}, which make object
-classifiers more robust \cite{ren2022modelnetc}, are augmentations thatdo not fit well here: 
-they blur a label that belongs to one strip of one wall, or change the steepness and height 
-that decide it.

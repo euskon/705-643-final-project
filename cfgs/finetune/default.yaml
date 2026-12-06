@@ -1,73 +1,103 @@
 # ==============================================================================
-# Fine-tuning defaults (merged under every cfgs/finetune/<strategy>.yaml).
-# Task: per-point "climbable" vs "not climbable" on the cylinders of verified
-# samples (data/finetune/<dataset.name>), scored per sample.
+# Fine-tuning defaults (V4.1 - merged under every cfgs/finetune/<strategy>.yaml).
+# Same V4 dataset and labelling logic on disk; upgraded survey-aware 3D
+# augmentations, class-balanced checkpointing, EMA, global-context SegHead,
+# and confidence-aware negative smoothing.
 # ==============================================================================
 
 dataset:
-  name: v4                    # data/finetune/<name> from s3_build_finetune_set.py
-  label_mode: center_only     # center_only | all_cylinders | with_background (crag/finetune_data.py)
-  num_points: 4096          # points per block (resampled); about the real block size, so few copies
+  name: v4                    # data/finetune/<name> from s3_build_finetune_set.py (unchanged)
+  label_mode: all_cylinders   # supervise in-block neighbour strips with aux weight; eval still scores center only
+  aux_cylinder_weight: 0.25   # 0.75 weight on sample's own strip, 0.25 on neighbour strips in train
+  num_points: 4096
   voxel_m: 0.25
-  coord_scale: 0.067        # from the measured point spacing: first radius 0.1 = 1.5 m on the ground (3 / 6 / 12 m later); beat 2 m in the V4 scale test
-  feature_keys: hag,vert,planarity,intensity_rank   # chosen by the V4 channel test (return flags and wall distance dropped)
-  samples_per_epoch: 4000     # class-balanced, confidence-weighted sampling with replacement
+  coord_scale: 0.067          # first radius 0.1 = 1.5 m on the ground (3 / 6 / 12 m later)
+  feature_keys: hag,vert,planarity,intensity_rank
+  samples_per_epoch: 2400     # ~1.4x dataset per epoch -> smooth 25-epoch cosine decay
   min_confidence: 0.0
-  thin: {}                    # e.g. {prob: 0.5, max_frac: 0.4} (labelled points never dropped; off)
-  exclude_sources: []         # e.g. [far_cliff, aug_squash, aug_layback] for ablations
+  jitter_m:                   # applied BEFORE resample_keep so padding copies stay at zero offset
+    sigma: 0.04
+    clip: 0.15
+  voxel_aug:                  # simulates sparser surveys (e.g. Horseshoe 0.45 m spacing)
+    prob: 0.5
+    range_m: [0.28, 0.50]
+    min_own: 8
+  thin:                       # homogeneous point dropout across both wall strip and context
+    prob: 0.4
+    min_frac: 0.05
+    max_frac: 0.40
+    thin_own: True
+    min_own: 8
+  patch_drop:                 # 3D spherical cutouts simulating tree canopy / overhang shadows
+    prob: 0.4
+    n_patches: [1, 3]
+    radius_m: [1.0, 2.5]
+    min_own: 8
+  feat_aug:                   # mild channel noise + sensor-intensity dropout
+    jitter_sigma: 0.02
+    intensity_drop_prob: 0.15
+  exclude_sources: []
 
 num_classes: 2
-loss_weighting: per_sample    # every sample counts once in the loss (crag/train.py)
+loss_weighting: per_sample
 ignore_index: -1
 
-init:
-  arch: runs/pretrain/pointnext-s            # pretraining run dir (or a cfgs/pretrain/*.yaml)
-  weights: runs/pretrain/pointnext-s/backbone.pt   # null = random init
-  parts: [encoder, decoder]                  # the head is always new (2 classes)
+cls_args_override:
+  global_feat: max,avg        # concat block-level max & mean context features into SegHead
 
-freeze: []                    # parts frozen at the start: encoder / decoder / head
-unfreeze_schedule: null       # {epoch: [parts]} to unfreeze later (gradual unfreezing)
+init:
+  arch: runs/pretrain/pointnext-s
+  weights: runs/pretrain/pointnext-s/backbone.pt
+  parts: [encoder, decoder]
+  warm_adapt: True            # surgical channel warm-start for shared channels + 3D offsets
+
+freeze: []
+unfreeze_schedule: null
 lr_mult:
   encoder: 1.0
   decoder: 1.0
   head: 1.0
 
 datatransforms:
-  train: [PointsToTensor, PointCloudScaling, PointCloudXYZAlign, PointCloudRotationZ, PointCloudJitter]
+  train: [PointsToTensor, CragPointCloudScaling, PointCloudXYZAlign, PointCloudMirrorXY, PointCloudRotationZ]
   val: [PointsToTensor, PointCloudXYZAlign]
   kwargs:
     gravity_dim: 2
-    scale: [0.9, 1.1]
+    scale: [0.85, 1.15]
     anisotropic: False
-    jitter_sigma: 0.002     # scaled units: 0.03 m x coord_scale
-    jitter_clip: 0.008      # 0.12 m x coord_scale
+    mirror_prob: 0.5
+    jitter_sigma: 0.002       # kept in kwargs for metric-unit config check compatibility
+    jitter_clip: 0.008
 
 batch_size: 16
 val_batch_size: 16
-grad_accum_steps: 1           # effective batch 16
+grad_accum_steps: 1
 dataloader:
   num_workers: 6
-epochs: 40
+epochs: 25
 use_amp: True
+ema_decay: 0.995
 optimizer:
   NAME: adamw
   lr: 5.0e-4
-  weight_decay: 1.0e-4
+  weight_decay: 1.0e-2
 warmup_epochs: 2
 min_lr: 1.0e-6
-grad_norm_clip: 10
+grad_norm_clip: 5.0
 criterion_args:
   NAME: CrossEntropy
-  label_smoothing: 0.0
-class_weights: null           # the sampler already balances the classes
+  label_smoothing: 0.02
+  neg_confidence_smoothing: 0.20
+class_weights: null
 
 checkpoint:
-  min_delta: 0.001            # best.pt only when val loss drops by more than this
+  monitor: bal_loss           # class-balanced per-sample val loss (immune to 66%-neg val skew)
+  min_delta: 0.001
 early_stop_patience: 10
 resume: auto
 seed: 42
 log_every: 25
 wandb:
-  group: finetune
-  tags: [finetune]
+  group: finetune-v4.1
+  tags: [finetune, v4.1]
   log_best_artifact: True

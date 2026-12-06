@@ -1,0 +1,10 @@
+# V4.1 Ablation 4 - 6-channel confirmation (adding ret_pos, single canopy return flags back in).
+init:
+  arch: cfgs/pretrain/pointnet2.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25
+dataset:
+  feature_keys: hag,vert,planarity,ret_pos,single,intensity_rank

@@ -1,0 +1,92 @@
+# ==============================================================================
+# Archived V4 fine-tuning defaults (overrides parent cfgs/finetune/default.yaml
+# back to exact V4 settings so V4 runs remain reproducible alongside V4.1).
+# ==============================================================================
+
+dataset:
+  name: v4
+  label_mode: center_only
+  aux_cylinder_weight: 1.0
+  num_points: 4096
+  voxel_m: 0.25
+  coord_scale: 0.067
+  feature_keys: hag,vert,planarity,intensity_rank
+  samples_per_epoch: 4000
+  min_confidence: 0.0
+  jitter_m:
+    sigma: 0.0
+    clip: 0.0
+  voxel_aug:
+    prob: 0.0
+  thin:
+    prob: 0.0
+  patch_drop:
+    prob: 0.0
+  feat_aug:
+    jitter_sigma: 0.0
+    intensity_drop_prob: 0.0
+  exclude_sources: []
+
+num_classes: 2
+loss_weighting: per_sample
+ignore_index: -1
+
+cls_args_override:
+  global_feat: null
+
+init:
+  arch: runs/pretrain/pointnext-s
+  weights: runs/pretrain/pointnext-s/backbone.pt
+  parts: [encoder, decoder]
+  warm_adapt: False
+
+freeze: []
+unfreeze_schedule: null
+lr_mult:
+  encoder: 1.0
+  decoder: 1.0
+  head: 1.0
+
+datatransforms:
+  train: [PointsToTensor, PointCloudScaling, PointCloudXYZAlign, PointCloudRotationZ, PointCloudJitter]
+  val: [PointsToTensor, PointCloudXYZAlign]
+  kwargs:
+    gravity_dim: 2
+    scale: [0.9, 1.1]
+    anisotropic: False
+    mirror_prob: 0.0
+    jitter_sigma: 0.002
+    jitter_clip: 0.008
+
+batch_size: 16
+val_batch_size: 16
+grad_accum_steps: 1
+dataloader:
+  num_workers: 6
+epochs: 40
+use_amp: True
+ema_decay: 0.0
+optimizer:
+  NAME: adamw
+  lr: 5.0e-4
+  weight_decay: 1.0e-4
+warmup_epochs: 2
+min_lr: 1.0e-6
+grad_norm_clip: 10.0
+criterion_args:
+  NAME: CrossEntropy
+  label_smoothing: 0.0
+  neg_confidence_smoothing: 0.0
+class_weights: null
+
+checkpoint:
+  monitor: loss
+  min_delta: 0.001
+early_stop_patience: 10
+resume: auto
+seed: 42
+log_every: 25
+wandb:
+  group: finetune-v4
+  tags: [finetune, v4]
+  log_best_artifact: True

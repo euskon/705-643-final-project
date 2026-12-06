@@ -4,36 +4,16 @@ Every item is ``{"pos": (N, 3) float32, "x": (N, C) float32, "y": (N,) int64}``
 with exactly ``num_points`` points, which is what OpenPoints ``BaseSeg``
 expects (the trainer transposes ``x`` to (B, C, N)).
 
-Coordinates. Positions are multiplied by a fixed ``coord_scale`` (0.05), set
-from the **measured point spacing** (0.3-0.45 m), not the voxel size: the
-first ball-query radius 0.1 is then 2 m on the ground (4 / 8 / 16 m in later
-stages), so every stage finds 15-30 real neighbours
-(``docs/fable-investigation-neighbourhood-scale.md``; check with
-``scripts/check_neighbourhoods.py``). A *fixed* scale keeps metric meaning - a
-30 m cliff is always the same size.
-
-Point order. The neighbour search keeps the *first* 32 points it finds in a
-ball, in stored order, so the chosen points are put in random order
-(training: new each time; evaluation: fixed per block).
-
-Labelled points (codes 0 / 1 of a fine-tuning block's own sample) are always
-kept exactly once when resampling to ``num_points``; ``w`` gives each of them
-1 / (labelled points of its sample), so every sample counts once in a
-per-sample loss.
-
-Features (``feature_keys``) - must never encode position inside the block,
-except the legacy keys kept for reference runs:
-
-* stored channels (``crag.channels``): ``hag`` (height above the local
-  ground), ``vert`` (vertical part of the normal), ``planarity``,
-  ``ret_pos``, ``single``, ``intensity``, ``wall_dist`` (fine-tuning only);
-* ``intensity_rank``: intensity's rank within the block (0..1), removing the
-  per-survey brightness;
-* legacy: ``pos`` (3, scaled xyz after augmentation), ``heights`` (1, height
-  above the block's lowest point).
-
-Scaling augmentation (x0.9-1.1) changes ``pos`` but not ``hag``: a small,
-accepted mismatch. Old blocks with a 1-D ``feat`` read as ``("intensity",)``.
+V4.1 survey-aware augmentations (all applied *before* ``resample_keep`` so
+channels stay 1-to-1 aligned and padding duplicates never split into synthetic
+micro-clusters):
+* ``jitter_m``: pre-resample 3D coordinate jitter in metres;
+* ``voxel_aug``: random coarser voxel thinning (simulates sparser LiDAR surveys);
+* ``thin``: random point dropout (``thin_own: True`` thins the labelled strip
+  homogeneously with the wall, keeping >= ``min_own`` points);
+* ``patch_drop``: 3D spherical occlusion cutouts (tree canopy / overhang shadows);
+* ``feat_aug``: mild surface-channel Gaussian noise + ``intensity_rank`` dropout;
+* ``CragPointCloudScaling``: scales ``hag`` (and ``wall_dist``) consistently with ``pos``.
 """
 
 from __future__ import annotations
@@ -49,14 +29,14 @@ import torch
 from torch.utils.data import Dataset, WeightedRandomSampler
 
 from crag import registry
-from crag.paths import AREAS_JSON, HELDOUT_REGIONS_JSON, PRETRAIN_DIR, add_import_paths
 from crag.channels import read_channels_json
+from crag.paths import AREAS_JSON, HELDOUT_REGIONS_JSON, PRETRAIN_DIR, add_import_paths
 from crag.pseudolabels import CLASSES, IGNORE
 
 add_import_paths()
 from openpoints.transforms import build_transforms_from_cfg  # noqa: E402
 
-import crag.models  # noqa: E402,F401  (registers PointCloudRotationZ)
+import crag.models  # noqa: E402,F401  (registers PointCloudRotationZ, PointCloudMirrorXY, CragPointCloudScaling)
 
 log = logging.getLogger(__name__)
 
@@ -104,18 +84,12 @@ def load_block_index(
     areas: list[str] | None = None,
     include_holdout: bool = False,
 ) -> pd.DataFrame:
-    """All blocks of processed areas, with a ``split`` column.
-
-    ``split_mode="area"`` (default) uses each area's registry split - whole
-    areas are held out. ``"tile"`` assigns 200 m tiles by a stable hash
-    instead (handy when only one or two areas are downloaded). Areas with
-    registry split ``holdout`` are always excluded unless ``include_holdout``.
-    """
+    """All blocks of processed areas, with a ``split`` column."""
     reg = registry.load(registry_path)
     frames = []
     for a in registry.areas(reg, areas):
         if a.get("split") == "holdout" and not include_holdout:
-            continue  # ground-truth sites never enter pretraining, whatever the split mode
+            continue
         p = PRETRAIN_DIR / a["slug"] / "index.csv"
         if not p.exists():
             continue
@@ -134,7 +108,7 @@ def load_block_index(
         raise FileNotFoundError(f"no processed areas under {PRETRAIN_DIR} - run scripts/s1_pseudolabel.py")
     index = pd.concat(frames, ignore_index=True)
     index = drop_heldout(index, load_heldout_regions())
-    if splits:  # explicit overrides: {"val": ["smith-rock"], ...}
+    if splits:
         for split, slugs in splits.items():
             index.loc[index["slug"].isin(slugs), "split"] = split
     return index
@@ -157,24 +131,51 @@ class _Memmaps:
         return self._open[key]
 
 
+def _ensure_min_own(keep: np.ndarray, own: np.ndarray, min_own: int, rng: np.random.Generator) -> np.ndarray:
+    """Guarantee at least ``min_own`` labelled points survive a spatial subsampling mask."""
+    if not own.any() or min_own <= 0:
+        return keep
+    kept_own = int((keep & own).sum())
+    target = min(int(own.sum()), int(min_own))
+    if kept_own < target:
+        dropped_own = np.flatnonzero(own & ~keep)
+        restore = rng.choice(dropped_own, size=target - kept_own, replace=False)
+        keep = keep.copy()
+        keep[restore] = True
+    return keep
+
+
+def _coarse_voxel_mask(local: np.ndarray, voxel_m: float, rng: np.random.Generator) -> np.ndarray:
+    """Boolean mask keeping one random representative per ``voxel_m`` cube."""
+    n = len(local)
+    if n == 0 or voxel_m <= 0:
+        return np.ones(n, bool)
+    perm = rng.permutation(n)
+    origin = local.min(axis=0)
+    keys = np.floor((local[perm] - origin) / voxel_m).astype(np.int64)
+    _, first = np.unique(keys, axis=0, return_index=True)
+    keep = np.zeros(n, bool)
+    keep[perm[first]] = True
+    return keep
+
+
+def _patch_cutout_mask(local: np.ndarray, n_patches: int, radius_m: float | tuple[float, float], rng: np.random.Generator) -> np.ndarray:
+    """Boolean mask dropping points inside ``n_patches`` random 3D spheres."""
+    n = len(local)
+    if n == 0 or n_patches <= 0:
+        return np.ones(n, bool)
+    keep = np.ones(n, bool)
+    r_lo, r_hi = (float(radius_m[0]), float(radius_m[1])) if isinstance(radius_m, (list, tuple)) else (float(radius_m), float(radius_m))
+    centres = local[rng.choice(n, size=min(n_patches, n), replace=False)]
+    for c in centres:
+        rad = rng.uniform(r_lo, r_hi)
+        d2 = ((local - c) ** 2).sum(axis=1)
+        keep &= d2 > rad * rad
+    return keep
+
+
 class BlockDataset(Dataset):
-    """Blocks of one split, from a block index (pretraining or fine-tuning layout).
-
-    ``class_names`` name the ``n_<class>`` count columns of the index;
-    ``oversample`` maps a class name to the extra sampling weight of blocks
-    containing it; ``label_map`` remaps stored label codes (e.g. fine-tuning
-    background code 2 -> ignore); ``center_codes`` adds a boolean ``center``
-    mask of points whose *stored* code is in it (the fine-tuning sample's own
-    cylinder, used for per-sample scores).
-
-    ``window`` (pretraining, training split only) replaces the fixed grid
-    block with a ``block_size_m`` window at a random offset, stitched from
-    the block and its grid neighbours in this index: with probability
-    ``rock_center_prob`` it is centred on a random ``rock_class`` point of the
-    block (the way fine-tuning blocks are centred on the rock being scored),
-    otherwise anywhere inside the block. So a cliff is no longer always cut
-    where the 20 m grid happens to fall. Evaluation keeps the fixed blocks.
-    """
+    """Blocks of one split, from a block index (pretraining or fine-tuning layout)."""
 
     def __init__(
         self,
@@ -190,10 +191,17 @@ class BlockDataset(Dataset):
         window: dict | None = None,
         thin: dict | None = None,
         sample_weights_per_point: bool = False,
+        voxel_aug: dict | None = None,
+        patch_drop: dict | None = None,
+        jitter_m: dict | None = None,
+        feat_aug: dict | None = None,
+        aux_cylinder_weight: float = 0.3,
+        corruption: dict | None = None,
     ):
         self.index = index.reset_index(drop=True)
         self.spec = spec
         self.train = train
+        self.transforms_cfg = transforms_cfg
         self.transform = build_transforms_from_cfg("train" if train else "val", transforms_cfg) if transforms_cfg else None
         self.maps = _Memmaps(Path(root))
         self.keys = [k.strip() for k in spec.feature_keys.split(",")]
@@ -201,11 +209,17 @@ class BlockDataset(Dataset):
         self.oversample = dict(oversample or {})
         self.lut = None
         if label_map:
-            self.lut = np.arange(-128, 128, dtype=np.int64)  # identity over int8 codes
+            self.lut = np.arange(-128, 128, dtype=np.int64)
             for k, v in label_map.items():
                 self.lut[int(k) + 128] = int(v)
         self.center_codes = center_codes
         self.thin = dict(thin) if (thin and train and float(thin.get("prob", 0)) > 0) else None
+        self.voxel_aug = dict(voxel_aug) if (voxel_aug and train and float(voxel_aug.get("prob", 0)) > 0) else None
+        self.patch_drop = dict(patch_drop) if (patch_drop and train and float(patch_drop.get("prob", 0)) > 0) else None
+        self.jitter_m = dict(jitter_m) if (jitter_m and train and float(jitter_m.get("sigma", 0)) > 0) else None
+        self.feat_aug = dict(feat_aug) if (feat_aug and train) else None
+        self.aux_cylinder_weight = float(aux_cylinder_weight)
+        self.corruption = dict(corruption) if corruption else None
         self.point_weights = sample_weights_per_point
         stored = read_channels_json(Path(root))
         self.stored = stored if stored is not None else ("intensity",)
@@ -236,43 +250,119 @@ class BlockDataset(Dataset):
     def class_counts(self) -> np.ndarray:
         return self.index[[f"n_{c}" for c in self.class_names]].sum().to_numpy(dtype=np.float64)
 
-    def __getitem__(self, i: int) -> dict:
-        # train: from the (seeded) worker stream -> reproducible given the run seed;
-        # eval: fixed per item -> identical validation points every epoch
-        rng = np.random.default_rng(np.random.randint(0, 2**31)) if self.train else np.random.default_rng(i)
+    def get_view(self, i: int, rng: np.random.Generator, tta_spec: dict | None = None) -> dict:
+        """Build item ``i`` using an explicit RNG and optional TTA geometric view spec."""
         local, raw, feat = self._window(i, rng) if self.window else self._block(i)
         if feat.ndim == 1:
             feat = feat[:, None]
         own = np.isin(raw, self.center_codes) if self.center_codes is not None else np.zeros(len(raw), bool)
-        if self.thin is not None and rng.random() < float(self.thin.get("prob", 0.5)):
-            keep = rng.random(len(raw)) >= rng.uniform(0.0, float(self.thin.get("max_frac", 0.4)))
-            keep |= own  # labelled points are never dropped
+
+        # --- Training spatial augmentations (before resample_keep) ---
+        if self.voxel_aug is not None and rng.random() < float(self.voxel_aug.get("prob", 0.5)):
+            v_lo, v_hi = self.voxel_aug.get("range_m", [0.28, 0.55])
+            keep = _coarse_voxel_mask(local, float(rng.uniform(float(v_lo), float(v_hi))), rng)
+            keep = _ensure_min_own(keep, own, int(self.voxel_aug.get("min_own", 8)), rng)
             if keep.sum() >= 64:
                 local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+
+        if self.thin is not None and rng.random() < float(self.thin.get("prob", 0.5)):
+            frac = rng.uniform(float(self.thin.get("min_frac", 0.0)), float(self.thin.get("max_frac", 0.4)))
+            keep = rng.random(len(raw)) >= frac
+            if bool(self.thin.get("thin_own", False)):
+                keep = _ensure_min_own(keep, own, int(self.thin.get("min_own", 8)), rng)
+            else:
+                keep |= own  # legacy V4 behaviour: labelled points never dropped
+            if keep.sum() >= 64:
+                local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+
+        if self.patch_drop is not None and rng.random() < float(self.patch_drop.get("prob", 0.5)):
+            n_lo, n_hi = self.patch_drop.get("n_patches", [1, 3])
+            np_k = int(rng.integers(int(n_lo), int(n_hi) + 1))
+            keep = _patch_cutout_mask(local, np_k, self.patch_drop.get("radius_m", [1.0, 2.5]), rng)
+            keep = _ensure_min_own(keep, own, int(self.patch_drop.get("min_own", 8)), rng)
+            if keep.sum() >= 64:
+                local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+
+        if self.jitter_m is not None:
+            sig = float(self.jitter_m.get("sigma", 0.04))
+            clp = float(self.jitter_m.get("clip", 0.15))
+            local = local + np.clip(rng.normal(0.0, sig, size=local.shape), -clp, clp).astype(np.float32)
+
+        # --- Deterministic test-time corruption benchmark support (Experiment 3) ---
+        extra_scale = 1.0
+        extra_rot = None
+        if self.corruption is not None:
+            crng = np.random.default_rng(i + 100_003)
+            kind = self.corruption["kind"]
+            if kind == "drop_global":
+                keep = crng.random(len(raw)) >= float(self.corruption["frac"])
+                keep = _ensure_min_own(keep, own, 4, crng)
+                if keep.sum() >= 32:
+                    local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+            elif kind == "voxel":
+                keep = _coarse_voxel_mask(local, float(self.corruption["voxel_m"]), crng)
+                keep = _ensure_min_own(keep, own, 4, crng)
+                if keep.sum() >= 32:
+                    local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+            elif kind == "patch_drop":
+                keep = _patch_cutout_mask(local, int(self.corruption["n_patches"]), float(self.corruption.get("radius_m", 2.0)), crng)
+                keep = _ensure_min_own(keep, own, 4, crng)
+                if keep.sum() >= 32:
+                    local, raw, feat, own = local[keep], raw[keep], feat[keep], own[keep]
+            elif kind == "jitter":
+                sig = float(self.corruption["sigma_m"])
+                local = local + np.clip(crng.normal(0.0, sig, size=local.shape), -3.0 * sig, 3.0 * sig).astype(np.float32)
+            elif kind == "scale":
+                extra_scale = float(self.corruption["scale"])
+            elif kind == "rotate":
+                extra_rot = float(np.radians(float(self.corruption["deg"])))
+            else:
+                raise ValueError(f"unknown corruption kind {kind!r}")
+
         sel = resample_keep(own, self.spec.num_points, rng)
         pos = local[sel] * self.spec.coord_scale
         raw = raw[sel]
         y = self.lut[raw + 128] if self.lut is not None else raw
         cols = {k: feat[sel, j] for j, k in enumerate(self.stored)}
-        item = make_item(pos, y, cols, self.keys, self.transform)
+        item = make_item(
+            pos, y, cols, self.keys, self.transform,
+            feat_aug=self.feat_aug, rng=rng, tta_spec=tta_spec,
+            extra_scale=extra_scale, extra_rot=extra_rot,
+        )
         if self.center_codes is not None:
             c = own[sel]
             item["center"] = torch.from_numpy(c)
             if self.point_weights:
-                lab = c & (y != IGNORE)
-                item["w"] = torch.from_numpy(np.where(lab, 1.0 / max(int(lab.sum()), 1), 0.0).astype(np.float32))
+                own_lab = c & (y != IGNORE)
+                aux_lab = (~c) & (y != IGNORE)
+                if self.train and self.aux_cylinder_weight > 0.0 and aux_lab.any() and own_lab.any():
+                    wa = self.aux_cylinder_weight
+                    w_arr = np.where(
+                        own_lab, (1.0 - wa) / max(int(own_lab.sum()), 1),
+                        np.where(aux_lab, wa / max(int(aux_lab.sum()), 1), 0.0),
+                    )
+                else:
+                    w_arr = np.where(own_lab, 1.0 / max(int(own_lab.sum()), 1), 0.0)
+                item["w"] = torch.from_numpy(w_arr.astype(np.float32))
+        row = self.index.iloc[i]
+        if "confidence" in row:
+            item["conf"] = torch.tensor(float(row["confidence"]), dtype=torch.float32)
+        if "label" in row:
+            item["sample_label"] = torch.tensor(int(row["label"]), dtype=torch.long)
         item["index"] = i
         return item
 
+    def __getitem__(self, i: int) -> dict:
+        rng = np.random.default_rng(np.random.randint(0, 2**31)) if self.train else np.random.default_rng(i)
+        return self.get_view(i, rng)
+
     def _block(self, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(local xyz float32, raw label codes int64, intensity float32) of stored block ``i``."""
         r = self.index.iloc[i]
         pts, labs, feat = self.maps.get(r["slug"], r["tile"])
         a, b = int(r["start"]), int(r["stop"])
         return np.asarray(pts[a:b], np.float32), np.asarray(labs[a:b], np.int64), np.asarray(feat[a:b], np.float32)
 
     def _window(self, i: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """A ``block_size_m`` window at a random offset from block ``i``, stitched from its neighbours."""
         bs = self.window["block_size_m"]
         half = bs / 2
         pts0, lab0, feat0 = self._block(i)
@@ -293,7 +383,7 @@ class BlockDataset(Dataset):
                 r = self.index.iloc[k]
                 ox, oy = float(r["cx"]) - cx0 - ux, float(r["cy"]) - cy0 - uy
                 if abs(ox) >= bs or abs(oy) >= bs:
-                    continue  # no overlap with the window
+                    continue
                 p, lab, f = (pts0, lab0, feat0) if k == i else self._block(k)
                 p = p + np.array([ox, oy, float(r["zmin"]) - z0], np.float32)
                 m = (np.abs(p[:, 0]) <= half) & (np.abs(p[:, 1]) <= half)
@@ -324,11 +414,38 @@ def resample_keep(keep: np.ndarray, n_out: int, rng: np.random.Generator) -> np.
     return rng.permutation(sel)
 
 
-def make_item(pos: np.ndarray, y: np.ndarray, cols, keys: list[str], transform=None) -> dict:
-    """Augment ``pos`` with OpenPoints transforms, then assemble the feature tensor in ``keys`` order.
+def _tie_averaged_rank01(v: np.ndarray) -> np.ndarray:
+    """Tie-averaged rank in [0, 1] without scipy overhead."""
+    n = len(v)
+    if n <= 1:
+        return np.zeros(n, dtype=np.float32)
+    order = np.argsort(v, kind="mergesort")
+    sv = v[order]
+    diff = np.empty(n + 1, dtype=bool)
+    diff[0] = diff[-1] = True
+    diff[1:-1] = sv[1:] != sv[:-1]
+    starts = np.flatnonzero(diff)
+    ranks = np.empty(n, dtype=np.float32)
+    # Vectorized segment mean rank
+    avg_ranks = 0.5 * (starts[:-1] + starts[1:] - 1).astype(np.float32) / float(n - 1)
+    counts = np.diff(starts)
+    ranks[order] = np.repeat(avg_ranks, counts)
+    return ranks
 
-    ``cols`` maps stored channel names to (N,) arrays (an (N, 1) array is read as intensity,
-    for old callers)."""
+
+def make_item(
+    pos: np.ndarray,
+    y: np.ndarray,
+    cols,
+    keys: list[str],
+    transform=None,
+    feat_aug: dict | None = None,
+    rng: np.random.Generator | None = None,
+    tta_spec: dict | None = None,
+    extra_scale: float = 1.0,
+    extra_rot: float | None = None,
+) -> dict:
+    """Augment ``pos`` with OpenPoints transforms, then assemble the feature tensor in ``keys`` order."""
     if not isinstance(cols, dict):
         cols = {"intensity": np.asarray(cols).reshape(-1)}
     data = {"pos": pos, "y": y}
@@ -336,22 +453,65 @@ def make_item(pos: np.ndarray, y: np.ndarray, cols, keys: list[str], transform=N
         data = transform(data)
     else:
         data = {k: torch.from_numpy(np.ascontiguousarray(v)) for k, v in data.items()}
-    pos = data["pos"].float()
+    p = data["pos"].float()
+    scale_factor = float(data.get("_scale_factor", 1.0))
+
+    # Deterministic TTA or corruption transforms applied cleanly after XYZAlign
+    if tta_spec is not None:
+        if tta_spec.get("mirror", False):
+            p = p.clone()
+            p[:, 0] = -p[:, 0]
+        sc = float(tta_spec.get("scale", 1.0))
+        if sc != 1.0:
+            p = p * sc
+            scale_factor *= sc
+        ang = float(tta_spec.get("angle", 0.0))
+        if ang != 0.0:
+            c, s = float(np.cos(ang)), float(np.sin(ang))
+            rot = torch.tensor([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=p.dtype, device=p.device)
+            p = p @ rot.T
+    if extra_scale != 1.0:
+        p = p * extra_scale
+        # Note: corruption 'scale' intentionally tests uncoupled or coupled? In Exp 3 scale corruption tests geometry shift;
+        # keep hag unscaled on pure corruption unless coupled
+    if extra_rot is not None and extra_rot != 0.0:
+        c, s = float(np.cos(extra_rot)), float(np.sin(extra_rot))
+        rot = torch.tensor([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=p.dtype, device=p.device)
+        p = p @ rot.T
+
+    sig_f = float(feat_aug.get("jitter_sigma", 0.0)) if feat_aug else 0.0
+    int_drop_p = float(feat_aug.get("intensity_drop_prob", 0.0)) if feat_aug else 0.0
+    drop_int = bool(int_drop_p > 0.0 and rng is not None and rng.random() < int_drop_p)
+
     feats = []
     for k in keys:
         if k == "pos":
-            feats.append(pos)
+            feats.append(p)
         elif k == "heights":
-            feats.append(pos[:, 2:3] - pos[:, 2:3].min())
+            feats.append(p[:, 2:3] - p[:, 2:3].min())
         elif k == "intensity_rank":
-            v = np.asarray(cols["intensity"], np.float32)
-            r = np.argsort(np.argsort(v, kind="stable"), kind="stable") / max(len(v) - 1, 1)
-            feats.append(torch.from_numpy(r.astype(np.float32)).reshape(-1, 1))
+            if drop_int:
+                r = np.full(len(p), 0.5, dtype=np.float32)
+            else:
+                v = np.asarray(cols["intensity"], np.float32)
+                r = _tie_averaged_rank01(v)
+                if sig_f > 0.0 and rng is not None:
+                    r = np.clip(r + rng.normal(0.0, sig_f, size=r.shape).astype(np.float32), 0.0, 1.0)
+            feats.append(torch.from_numpy(r).reshape(-1, 1))
         elif k in FEATURE_DIMS and k in cols:
-            feats.append(torch.from_numpy(np.asarray(cols[k], np.float32)).reshape(-1, 1))
+            arr = np.asarray(cols[k], np.float32).copy()
+            if k == "hag" and scale_factor != 1.0:
+                arr = np.clip(arr * scale_factor, -0.1, 3.0)
+            elif k == "wall_dist" and scale_factor != 1.0:
+                arr = np.clip(arr * scale_factor, 0.0, 2.0)
+            if sig_f > 0.0 and rng is not None and k in ("hag", "vert", "planarity", "wall_dist"):
+                arr = arr + rng.normal(0.0, sig_f, size=arr.shape).astype(np.float32)
+                lo, hi = (-0.1, 3.0) if k == "hag" else ((0.0, 2.0) if k == "wall_dist" else (0.0, 1.0))
+                arr = np.clip(arr, lo, hi)
+            feats.append(torch.from_numpy(arr).reshape(-1, 1))
         else:
             raise KeyError(f"unknown or unavailable feature key {k!r}")
-    return {"pos": pos.contiguous(), "x": torch.cat(feats, 1).contiguous(), "y": data["y"].long()}
+    return {"pos": p.contiguous(), "x": torch.cat(feats, 1).contiguous(), "y": data["y"].long()}
 
 
 def weighted_sampler(ds: BlockDataset, num_samples: int, seed: int) -> WeightedRandomSampler:

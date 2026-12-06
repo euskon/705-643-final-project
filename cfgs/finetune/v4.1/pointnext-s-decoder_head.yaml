@@ -1,0 +1,8 @@
+# V4.1 PointNeXt-S - Decoder + Head (encoder frozen except warm-adapted first stem block).
+init:
+  arch: runs/pretrain/pointnext-s
+  weights: runs/pretrain/pointnext-s/backbone.pt
+freeze: [encoder]
+optimizer:
+  lr: 1.0e-3
+epochs: 25

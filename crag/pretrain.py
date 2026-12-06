@@ -94,7 +94,7 @@ def build_model_from(cfg) -> tuple:
     cfg.model.encoder_args.in_channels = n
     model = models.build_model(cfg.model)
     report = None
-    if cfg_get(cfg, "pretrained_path"):
+    if cfg_get(cfg, "pretrained_path") not in (None, "", "null", "None"):
         report = models.load_pretrained(model, cfg.pretrained_path, tuple(cfg_get(cfg, "pretrained_parts", ["encoder", "decoder"])))
         models.check_first_layer_only(report)
     return model, report

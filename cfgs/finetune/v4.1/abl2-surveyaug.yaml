@@ -1,0 +1,15 @@
+# V4.1 Ablation 2 - + Survey-aware 3D augmentations (local head, center_only, no neg smoothing).
+init:
+  arch: cfgs/pretrain/pointnet2.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25
+dataset:
+  label_mode: center_only
+cls_args_override:
+  global_feat: null
+criterion_args:
+  label_smoothing: 0.0
+  neg_confidence_smoothing: 0.0

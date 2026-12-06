@@ -1,10 +1,9 @@
-# Strategy C - everything trains, discriminative learning rates:
-# encoder 0.1x, decoder 0.5x, head 1x of the base LR (pretrained layers move slowly).
+# Strategy C - everything trains, discriminative learning rates (adapted stem gets head 1.0x LR).
 freeze: []
 optimizer:
   lr: 5.0e-4
 lr_mult:
-  encoder: 0.1
+  encoder: 0.15
   decoder: 0.5
   head: 1.0
-epochs: 40
+epochs: 25

@@ -1,0 +1,8 @@
+# V4.1 PointNeXt-S - Scratch (random initialization, 4 surface channels).
+init:
+  arch: cfgs/pretrain/pointnext-s.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25

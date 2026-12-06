@@ -1,0 +1,18 @@
+# V4.1 PointNet++ MSG Local-Surface + Survey-Aug + Confidence-Aware Neg Smoothing (global_feat: null).
+init:
+  arch: cfgs/pretrain/pointnet2-msg.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25
+dataset:
+  label_mode: center_only
+  feat_aug:
+    jitter_sigma: 0.015
+    intensity_drop_prob: 0.0
+cls_args_override:
+  global_feat: null
+criterion_args:
+  label_smoothing: 0.02
+  neg_confidence_smoothing: 0.15

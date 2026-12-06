@@ -1,0 +1,31 @@
+# V4.1 Ablation 1 - Phase-0 trainer fixes only (bal_loss ckpt + EMA + 25-ep cosine; V4 augs, local head).
+init:
+  arch: cfgs/pretrain/pointnet2.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25
+dataset:
+  label_mode: center_only
+  voxel_aug:
+    prob: 0.0
+  thin:
+    prob: 0.0
+  patch_drop:
+    prob: 0.0
+  feat_aug:
+    jitter_sigma: 0.0
+    intensity_drop_prob: 0.0
+  jitter_m:
+    sigma: 0.03
+    clip: 0.12
+datatransforms:
+  kwargs:
+    scale: [0.9, 1.1]
+    mirror_prob: 0.0
+cls_args_override:
+  global_feat: null
+criterion_args:
+  label_smoothing: 0.0
+  neg_confidence_smoothing: 0.0

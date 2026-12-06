@@ -1,0 +1,8 @@
+# V4.1 PointNet++ MSG (Multi-Scale Grouping: [1.5, 3.0] m stage-1 radii) - Scratch.
+init:
+  arch: cfgs/pretrain/pointnet2-msg.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25

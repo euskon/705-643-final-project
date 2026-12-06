@@ -1,0 +1,12 @@
+# Archived V4 Strategy D - gradual unfreezing (decoder ep 5, encoder ep 10).
+freeze: [encoder, decoder]
+unfreeze_schedule:
+  5: [decoder]
+  10: [encoder]
+optimizer:
+  lr: 5.0e-4
+lr_mult:
+  encoder: 0.1
+  decoder: 0.5
+  head: 1.0
+epochs: 40

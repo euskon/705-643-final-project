@@ -54,7 +54,7 @@ def main() -> None:
     setup_logging()
 
     path = Path(args.strategy)
-    if not path.suffix:
+    if path.suffix not in (".yaml", ".yml"):
         path = CFG_DIR / "finetune" / f"{args.strategy}.yaml"
     cfg = load_cfg(path, (SMOKE if args.smoke else []) + list(args.overrides))
     if args.smoke and "--wandb" not in sys.argv:

@@ -1,13 +1,12 @@
-# Strategy D - gradual unfreezing (ULMFiT-style): head only, then the decoder
-# from epoch 5, then the encoder from epoch 10, with discriminative LRs.
+# Strategy D - gradual unfreezing (ULMFiT-style), preserving AdamW momentum on unfreeze.
 freeze: [encoder, decoder]
 unfreeze_schedule:
-  5: [decoder]
-  10: [encoder]
+  3: [decoder]
+  6: [encoder]
 optimizer:
   lr: 5.0e-4
 lr_mult:
-  encoder: 0.1
+  encoder: 0.15
   decoder: 0.5
   head: 1.0
-epochs: 40
+epochs: 25

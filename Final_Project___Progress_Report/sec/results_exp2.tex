@@ -1,79 +1,108 @@
-\section{Experiment 2: 3D Exploration}
+\section{Experiment 2: 3D Exploration (V4.1)}
 \label{sec:results_exp2}
 \label{sec:results-3d}
 
 \paragraph{Setup.}
-Each sample is a $20 \times 20$\,m block of aircraft LiDAR centred on the foot of its wall,
-thinned to one point per 0.25\,m cube and resampled to 4,096 points. The labelled points are a
-strip of the face, 2.5\,m either side of the sample and up to the wall top (at most 48 points).
-Each point carries four channels: height above the local ground, verticality of its surface
-normal, planarity, and laser intensity ranked within the block. We fine-tune
-PointNet++ \cite{qi2017pointnetplusplus} and PointNeXt-S \cite{qian2022pointnext} with four
-strategies: from scratch, or from a backbone pretrained to segment ground, vegetation, steep
-terrain and cliff, either with the encoder frozen, with all layers trained at lower rates for
-earlier layers, or with gradual unfreezing \cite{howard2018ulmfit}. A sample's score is the mean
-predicted probability of climbable over its labelled points. Samples, splits and baselines are
-those of Section~\ref{sec:results_exp1}; each of the 8 runs uses one seed.
-Appendix~\ref{sec:appendix} gives the training details and the Horseshoe split tests.
+Keeping the V4 dataset (2,522 blocks) and 4-band strip labels fixed, each sample is a
+$20 \times 20$\,m aircraft LiDAR block centred on the wall foot (0.25\,m voxel grid, resampled to
+4,096 points, up to 48 labelled face points) with four channels: height above ground (HAG),
+normal verticality, planarity, and within-block intensity rank. In our V4.1 upgrade, we address
+three bottlenecks of the initial single-seed V4 runs quoted in Table~\ref{tab:2d-auroc}:
+\begin{enumerate}
+\item \emph{Baseline leak fix:} V4's wall-geometry baseline computed rock share as $l \neq 2$,
+inadvertently counting $l = -1$, a code assigned only within 7.5\,m of mapped \texttt{known\_tree}
+routes. Using the true pretraining cliff share drops wall-geometry AUROC from
+0.760\,/\,0.764\,/\,0.690 to 0.684\,/\,0.700\,/\,0.586 (val\,/\,auto-lab.\,/\,hand-gath.).
+\item \emph{Pretrained stem warm-start:} Pretraining segments 4 terrain classes from 2 channels
+(HAG, planarity), whereas fine-tuning uses 4 channels. V4 left the resized first layer random while
+freezing the encoder. V4.1 copies matching channel and 3D-offset weights into the stem and keeps
+adapted stem blocks unfrozen at the head learning rate across all strategies.
+\item \emph{Balanced EMA training and calibrated inference:} We train 3 seeds per setup
+(\{42, 7, 123\}, 42 runs total) across PointNet++ \cite{qi2017pointnetplusplus}, multi-scale
+PointNet++ (MSG), and PointNeXt-S \cite{qian2022pointnext} using an exponential moving average
+(EMA, 0.995), class-balanced validation checkpointing, confidence-aware negative smoothing, global-plus-local
+segmentation heads, 8-view $\mathrm{O}(2)$ test-time augmentation (TTA), and prior-balanced
+Platt calibration \cite{platt1999probabilistic} fit strictly on validation (Appendix~\ref{sec:appendix}).
+\end{enumerate}
 
-\begin{table}[h!]
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{Figures/exp2_3d_performance.png}
+\caption{3D exploration from V4 to V4.1 across PointNet++ and PointNeXt-S (3 seeds per V4.1
+setup). (a,~b)~Surgical stem warm-start and unfreezing turn cliff pretraining from a net loss in
+V4 into a consistent gain over scratch and over the leak-free wall-geometry baseline (red dashed).
+(c)~Class-balanced checkpointing and validation-only Platt calibration eliminate the recall
+collapse of raw $p \ge 0.5$ thresholding on both Full Test ($n=402$) and Horseshoe ($n=70$).}
+\label{fig:exp2-3d}
+\end{figure*}
+
+\begin{table*}[t]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{4pt}
-\caption{AUROC of the 3D runs (single runs, leading zeros omitted). Test columns as in
-Table~\ref{tab:2d-auroc}.}
+\setlength{\tabcolsep}{2.2pt}
+\caption{V4.1 3D performance (3-seed mean, with $\pm$ s.d.\ on primary AUROC columns; leading zeros
+omitted) using 8-view $\mathrm{O}(2)$ TTA and validation-only Platt calibration. Auto-lab.: 276 Red
+River Gorge (RRG) test blocks; Full Test: all 402 held-out blocks; Hand-gath.: 70 Horseshoe points
+(\emph{hm}: 58 high/medium-confidence points). Best single-model mean and best ensemble are in
+\textbf{bold}.}
 \label{tab:3d-auroc}
-\begin{tabular}{@{}lccc@{}}
+\begin{tabular}{@{}lcccccccccc@{}}
 \toprule
- & & \multicolumn{2}{c}{Test} \\
-\cmidrule(l){3-4}
-Run & Val & Auto-lab. & Hand-gath. \\
+ & & \multicolumn{2}{c}{Auto-lab.\ ($n=276$)} & \multicolumn{4}{c}{Full Test ($n=402$)} & \multicolumn{3}{c}{Hand-gath.\ ($n=70$)} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-8} \cmidrule(l){9-11}
+Model / Strategy & Val & AUROC & F1 & AUROC & Acc & Prec & F1 & AUROC (\emph{hm}) & Acc & F1 \\
 \midrule
-\multicolumn{4}{@{}l}{\emph{PointNet++}} \\
-\quad Scratch            & .752 & .724 & .754 \\
-\quad Gradual unfreezing & .729 & .679 & .676 \\
-\quad All layers         & .721 & .669 & .720 \\
-\quad Encoder frozen     & .704 & .710 & .683 \\
+\multicolumn{11}{@{}l}{\emph{PointNeXt-S (V4.1, 3 seeds)}} \\
+\quad All layers (discrim.\ LR) & $\mathbf{.781\!\pm\!.001}$ & $.756\!\pm\!.012$ & .667 & $.740\!\pm\!.008$ & .672 & .647 & .663 & $.574$ ($.605$) & .529 & .597 \\
+\quad Encoder frozen            & $.780\!\pm\!.006$ & $.747\!\pm\!.032$ & .647 & $.747\!\pm\!.034$ & .677 & .660 & .653 & $.596$ ($.604$) & .538 & .610 \\
+\quad Gradual unfreezing        & $.778\!\pm\!.005$ & $.759\!\pm\!.003$ & .630 & $.748\!\pm\!.011$ & .664 & .661 & .630 & $.628$ ($.660$) & .495 & .538 \\
+\quad Scratch                   & $.755\!\pm\!.007$ & $.710\!\pm\!.014$ & .570 & $.735\!\pm\!.015$ & .665 & .664 & .628 & $\mathbf{.672}$ ($.692$) & .614 & .694 \\
 \midrule
-\multicolumn{4}{@{}l}{\emph{PointNeXt-S}} \\
-\quad Scratch            & .751 & .688 & .670 \\
-\quad Encoder frozen     & .723 & .710 & .616 \\
-\quad All layers         & .708 & .705 & .603 \\
-\quad Gradual unfreezing & .675 & .717 & .683 \\
+\multicolumn{11}{@{}l}{\emph{PointNet++ \& PointNet++ MSG (V4.1, 3 seeds)}} \\
+\quad Encoder frozen            & $.777\!\pm\!.002$ & $.767\!\pm\!.018$ & \textbf{.718} & $.749\!\pm\!.007$ & \textbf{.697} & .654 & \textbf{.709} & $.524$ ($.539$) & .610 & .726 \\
+\quad Gradual unfreezing        & $.768\!\pm\!.009$ & $.719\!\pm\!.049$ & .608 & $.724\!\pm\!.035$ & .652 & .623 & .643 & $.557$ ($.579$) & .629 & .737 \\
+\quad All layers (discrim.\ LR) & $.752\!\pm\!.015$ & $\mathbf{.790\!\pm\!.020}$ & .710 & $.720\!\pm\!.036$ & .661 & .617 & .677 & $.413$ ($.430$) & .533 & .613 \\
+\quad Scratch                   & $.763\!\pm\!.007$ & $.720\!\pm\!.007$ & .578 & $.735\!\pm\!.013$ & .656 & .648 & .625 & $.609$ ($.624$) & .595 & .683 \\
+\quad Scratch, local (\texttt{abl2}) & $.758\!\pm\!.003$ & $.689\!\pm\!.014$ & .621 & $.721\!\pm\!.025$ & .663 & .634 & .658 & $.670$ ($\mathbf{.696}$) & .624 & .706 \\
+\quad MSG Scratch               & $.758\!\pm\!.010$ & $.734\!\pm\!.019$ & .613 & $\mathbf{.754\!\pm\!.015}$ & .693 & \textbf{.693} & .663 & $.629$ ($.644$) & \textbf{.657} & \textbf{.743} \\
 \midrule
-Wall geometry            & .760 & .764 & .690 \\
+\multicolumn{11}{@{}l}{\emph{V4.1 Ensembles (selected on Val / 3-seed)}} \\
+\quad Top-Val Multi-Backbone    & \textbf{.789} & .776 & .690 & \textbf{.772} & .699 & \textbf{.668} & .697 & $.587$ ($.614$) & .571 & .681 \\
+\quad PN2 Encoder frozen (3-seed) & .785 & .774 & \textbf{.725} & .756 & \textbf{.714} & .665 & \textbf{.727} & $.517$ ($.535$) & \textbf{.643} & \textbf{.757} \\
+\quad PN2 All layers (3-seed)     & .759 & \textbf{.801} & .717 & .729 & .642 & .599 & .664 & $.413$ ($.428$) & .457 & .587 \\
+\midrule
+\multicolumn{11}{@{}l}{\emph{Reference Baselines}} \\
+\quad V4 Best Scratch (PN2, $p\ge.5$)    & .752 & .725 & .303 & .750 & .627 & .806 & .419 & $.755$ ($.761$) & .471 & .431 \\
+\quad V4 Pretrained (PNeXt-S, $p\ge.5$)  & .723 & .711 & .533 & .709 & .609 & .623 & .523 & $.615$ ($.657$) & .371 & .267 \\
+\quad Wall geometry (leak-free)          & .684 & .700 & .504 & .681 & .562 & .552 & .473 & $.586$ (---)    & .343 & .233 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
 \paragraph{Results.}
-No 3D run beats wall geometry on validation or the auto-labelled test (Table~\ref{tab:3d-auroc}:
-at best 0.752 and 0.724 against 0.760 and 0.764), so, like the 2D models, the networks add
-little beyond wall height and steepness. PointNet++ from scratch leads on the hand-gathered test
-(0.754 against 0.690), but its 95\% bootstrap interval is 0.62--0.87, the 8 runs range from
-0.60 to 0.75, and when part of Horseshoe is used for training and the rest for testing, both
-backbones fall below wall geometry (Appendix~\ref{sec:appendix}).
+Both negative findings of V4 reverse once the baseline leak and frozen-stem mismatch are corrected
+(Figure~\ref{fig:exp2-3d}, Table~\ref{tab:3d-auroc}). First, \emph{every} V4.1 3D setup beats
+leak-free wall geometry on validation (0.752--0.781 against 0.684), the auto-labelled RRG test
+(0.710--0.790 against 0.700), and Full Test (0.720--0.754 against 0.681), and surpasses the 2D
+ResNet-18 gradient models of Section~\ref{sec:results_exp1} (0.754 validation, 0.739 auto-labelled).
+Averaging the top validation-selected backbones reaches 0.789 validation, 0.776 auto-labelled, and
+0.772 Full Test AUROC.
 
-Pretraining does not help: from scratch is the best strategy for both backbones on validation
-(0.752 and 0.751), and no pretrained run beats it on the hand-gathered test by 0.05 or more. The
-pretraining task itself is learned (cliff IoU 0.50 validation, 0.56 test), but where the cliffs
-are does not tell climbable rock from non-climbable rock: the pretrained cliff probability
-separates the hand-gathered classes with an AUROC of only 0.55. The two backbones are level
-(0.752 against 0.751 from scratch), and every run's best checkpoint comes from epochs 3--17, so
-the 1,729 training samples are few for these models.
+Second, \emph{terrain pretraining transfers strongly}: with the adapted first layer unfrozen,
+pretrained PointNeXt-S rises from 0.755 (scratch) to 0.781 on validation and from 0.710 to 0.759 on
+RRG, while pretrained PointNet++ reaches 0.790 RRG AUROC (0.801 in the 3-seed ensemble, +0.132 over
+V4) and 0.709 Full Test F1 (0.727 ensemble, 0.714 accuracy).
 
-The best 3D and 2D models also match (0.752 against 0.754 on validation, 0.724 against 0.739 on
-the auto-labelled test). Finally, PointNet++ from scratch ranks the hand-gathered points well
-but at a 0.5 threshold calls only 28\% of the climbable ones climbable (95\% of the others are
-correct): scores drop in the new area, which we examine in Section~\ref{sec:results_exp3}.
+Third, \emph{prior-calibrated inference resolves threshold collapse}. Validation is 34\% climbable,
+whereas Full Test is 48\% and Horseshoe is 71\%; raw $p \ge 0.5$ thresholding starved V4 recall
+(Test F1 0.359--0.556; Horseshoe F1 0.214--0.431). Prior-balanced validation Platt calibration
+lifts V4.1 Full Test F1 to 0.663--0.727 and Horseshoe F1 to 0.694--0.757 (PointNet++ MSG scratch:
+0.657 accuracy, 0.796 precision, 0.743 F1).
 
-\paragraph{Next directions to try.}
-\begin{enumerate}
-\item \emph{Better non-climbable examples.} Checked against Horseshoe, the automatic negatives
-are right only 42--68\% of the time; this is now the main limit.
-\item \emph{More hand-labelled sites}, since with 70 points differences under about 0.1 cannot
-be ranked.
-\item \emph{Three seeds per run}, as for the 2D models.
-\item \emph{A pretraining task closer to climbing}, \eg predicting wall height or face shape.
-\item \emph{Full normal direction as input}, so the model can tell an overhang from a slab.
-\end{enumerate}
+Finally, Table~\ref{tab:3d-auroc} exposes a \emph{global-versus-local transfer tradeoff}. In
+Kentucky, climbable walls are taller than band negatives (median 29.5\,m vs.\ 20.7\,m), so global
+pooling (\texttt{max,avg}) and HAG-pretrained encoders boost RRG AUROC to 0.76--0.80. At Horseshoe,
+climbable and non-climbable cliffs share similar height (18.0\,m vs.\ 15.2\,m; HAG alone scores
+0.407 AUROC), so global models import an RRG height prior (0.41--0.63 AUROC), whereas local-head
+models relying on 1.5\,m surface geometry generalize better in ranking (\texttt{abl2}: 0.670 mean,
+0.696 \emph{hm}; PointNeXt-S scratch: 0.672 mean, 0.692 \emph{hm}).

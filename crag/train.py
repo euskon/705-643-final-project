@@ -7,11 +7,12 @@ Features required by the plan:
 * **Gradient accumulation** (``grad_accum_steps``) - small GPU batches (4-8
   blocks of 8192 points fit a 10 GB RTX 3080) with an effective batch of
   ``batch_size * grad_accum_steps``.
-* **Checkpointing on validation loss** - ``best.pt`` is written only when
-  ``val_loss < best_val_loss - checkpoint.min_delta`` (default 0.001);
+* **Checkpointing** - ``best.pt`` is written when the monitored validation
+  metric (``checkpoint.monitor``, default ``loss``; V4.1 supports ``bal_loss``
+  or ``sample_auroc``) improves by more than ``checkpoint.min_delta``;
   ``last.pt`` every epoch (and on Ctrl+C) for resuming multi-day runs.
-  Checkpoints hold the full state plus ``encoder``/``decoder``/``head``
-  separately; ``backbone.pt`` holds encoder+decoder only.
+* **EMA** (``ema_decay``) - optional warmup-ramped Exponential Moving Average
+  of weights and BatchNorm buffers to stabilise small-dataset 3D fine-tuning.
 * **W&B** - config, per-step train loss/LR, per-epoch val metrics, the best
   checkpoint as an artifact at the end.
 * **Resume** - ``resume: auto`` picks up ``<run_dir>/last.pt``.
@@ -21,6 +22,7 @@ The data side is pluggable: pass datasets that yield OpenPoints dicts.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -65,6 +67,27 @@ def to_plain(cfg):
     if isinstance(cfg, (list, tuple)):
         return [to_plain(v) for v in cfg]
     return cfg
+
+
+class ModelEMA:
+    """Warmup-ramped Exponential Moving Average of model parameters and floating-point buffers."""
+
+    def __init__(self, model: torch.nn.Module, decay: float = 0.995):
+        self.decay = float(decay)
+        self.module = copy.deepcopy(model).eval()
+        for p in self.module.parameters():
+            p.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model: torch.nn.Module, step: int) -> None:
+        d = min(self.decay, (1.0 + step) / (10.0 + step))
+        msd = model.state_dict()
+        for k, v in self.module.state_dict().items():
+            src = msd[k].detach()
+            if v.dtype.is_floating_point:
+                v.mul_(d).add_(src, alpha=1.0 - d)
+            else:
+                v.copy_(src)
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +148,8 @@ class Trainer:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model = model.to(self.device)
+        ema_decay = float(cfg_get(cfg, "ema_decay", 0.0) or 0.0)
+        self.ema = ModelEMA(self.model, ema_decay) if ema_decay > 0.0 else None
         self.ignore_index = int(cfg_get(cfg, "ignore_index", -1))
         self.use_amp = bool(cfg_get(cfg, "use_amp", True)) and self.device.type == "cuda"
         self.accum = int(cfg_get(cfg, "grad_accum_steps", 1))
@@ -151,6 +176,7 @@ class Trainer:
         )
         self.class_weights = None if class_weights is None else torch.as_tensor(class_weights, dtype=torch.float32, device=self.device)
         self.label_smoothing = float(cfg_get(cfg, "criterion_args.label_smoothing", 0.0))
+        self.neg_conf_smoothing = float(cfg_get(cfg, "criterion_args.neg_confidence_smoothing", 0.0))
         self.per_sample = str(cfg_get(cfg, "loss_weighting", "per_point")) == "per_sample"
         self.optimizer = torch.optim.AdamW(
             models.param_groups(model, float(cfg_get(cfg, "optimizer.lr", 1e-3)), float(cfg_get(cfg, "optimizer.weight_decay", 1e-4)), cfg_get(cfg, "lr_mult")),
@@ -161,13 +187,19 @@ class Trainer:
         self.total_steps = self.epochs * self.steps_per_epoch
         self.warmup_steps = int(cfg_get(cfg, "warmup_epochs", 0) * self.steps_per_epoch)
         self.min_lr_ratio = float(cfg_get(cfg, "min_lr", 1e-5)) / float(cfg_get(cfg, "optimizer.lr", 1e-3))
+        self.monitor = str(cfg_get(cfg, "checkpoint.monitor", "loss"))
+        mode = cfg_get(cfg, "checkpoint.mode", None)
+        if mode is None:
+            mode = "max" if any(t in self.monitor for t in ("auroc", "ap", "f1", "acc", "iou")) else "min"
+        self.monitor_mode = str(mode)
         self.min_delta = float(cfg_get(cfg, "checkpoint.min_delta", 0.001))
         self.patience = int(cfg_get(cfg, "early_stop_patience", 0))  # 0 = off
         self.max_steps = int(cfg_get(cfg, "max_steps", 0))  # smoke tests: stop after N optimizer steps
         self.limit_val_batches = int(cfg_get(cfg, "limit_val_batches", 0))
         self.log_every = int(cfg_get(cfg, "log_every", 50))
         self.unfreeze_schedule = cfg_get(cfg, "unfreeze_schedule", None)  # {epoch: [parts to unfreeze]}
-        self.epoch, self.step, self.best_val, self.since_best = 0, 0, math.inf, 0
+        self.epoch, self.step, self.since_best = 0, 0, 0
+        self.best_val = -math.inf if self.monitor_mode == "max" else math.inf
         self.history: list[dict] = []
         self.wandb_run = None
         self._stop = False
@@ -185,40 +217,56 @@ class Trainer:
             g["lr"] = g["base_lr"] * f
 
     # -- checkpoints ------------------------------------------------------------
-    def _ckpt(self) -> dict:
-        return {
-            "model": self.model.state_dict(),
-            "parts": models.split_state(self.model),
+    def _eval_model(self) -> torch.nn.Module:
+        return self.ema.module if self.ema is not None else self.model
+
+    def _ckpt(self, use_eval_weights: bool = False) -> dict:
+        export_mod = self._eval_model() if use_eval_weights else self.model
+        d = {
+            "model": export_mod.state_dict(),
+            "parts": models.split_state(export_mod),
             "optimizer": self.optimizer.state_dict(),
             "scaler": self.scaler.state_dict(),
             "epoch": self.epoch,
             "step": self.step,
             "best_val_loss": self.best_val,
+            "monitor": self.monitor,
             "since_best": self.since_best,
             "history": self.history,
             "class_names": self.class_names,
             "cfg": to_plain(self.cfg),
             "frozen_parts": list(getattr(self.model, "_frozen_parts", ())),
         }
+        if self.ema is not None:
+            d["raw_model"] = self.model.state_dict()
+            d["ema_model"] = self.ema.module.state_dict()
+        return d
 
-    def save(self, name: str) -> Path:
+    def save(self, name: str, use_eval_weights: bool = False) -> Path:
         path = self.run_dir / name
         tmp = path.with_suffix(".tmp")
-        torch.save(self._ckpt(), tmp)
+        torch.save(self._ckpt(use_eval_weights=use_eval_weights), tmp)
         tmp.replace(path)
         return path
 
     def save_best(self) -> None:
-        self.save("best.pt")
-        parts = models.split_state(self.model)
-        torch.save({"encoder": parts["encoder"], "decoder": parts["decoder"], "cfg": to_plain(self.cfg), "epoch": self.epoch, "val_loss": self.best_val}, self.run_dir / "backbone.pt")
+        self.save("best.pt", use_eval_weights=True)
+        parts = models.split_state(self._eval_model())
+        torch.save(
+            {"encoder": parts["encoder"], "decoder": parts["decoder"], "cfg": to_plain(self.cfg), "epoch": self.epoch, "val_loss": self.best_val},
+            self.run_dir / "backbone.pt",
+        )
 
     def resume(self, path: Path) -> None:
         ck = torch.load(path, map_location=self.device, weights_only=False)
         if ck.get("frozen_parts") is not None:
             models.set_frozen(self.model, tuple(ck["frozen_parts"]))
             self.optimizer = torch.optim.AdamW(models.param_groups(self.model, float(cfg_get(self.cfg, "optimizer.lr", 1e-3)), float(cfg_get(self.cfg, "optimizer.weight_decay", 1e-4)), cfg_get(self.cfg, "lr_mult")))
-        self.model.load_state_dict(ck["model"])
+        self.model.load_state_dict(ck.get("raw_model", ck["model"]))
+        if self.ema is not None and "ema_model" in ck:
+            self.ema.module.load_state_dict(ck["ema_model"])
+        elif self.ema is not None:
+            self.ema.module.load_state_dict(self.model.state_dict())
         try:
             self.optimizer.load_state_dict(ck["optimizer"])
         except ValueError:
@@ -227,19 +275,30 @@ class Trainer:
         self.epoch, self.step = ck["epoch"], ck["step"]
         self.best_val, self.since_best = ck["best_val_loss"], ck.get("since_best", 0)
         self.history = ck.get("history", [])
-        log.info("resumed from %s at epoch %d (best val loss %.4f)", path, self.epoch, self.best_val)
+        log.info("resumed from %s at epoch %d (best %s %.4f)", path, self.epoch, self.monitor, self.best_val)
 
     # -- loss / eval --------------------------------------------------------------
-    def loss_fn(self, logits: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None) -> torch.Tensor:
+    def loss_fn(self, logits: torch.Tensor, y: torch.Tensor, w: torch.Tensor | None = None, conf: torch.Tensor | None = None) -> torch.Tensor:
         if self.per_sample and w is not None:
-            return per_sample_loss(logits, y, w, self.ignore_index, self.class_weights, self.label_smoothing)
+            return per_sample_loss(
+                logits, y, w, self.ignore_index, self.class_weights, self.label_smoothing,
+                conf=conf, neg_conf_smoothing=self.neg_conf_smoothing,
+            )
         return F.cross_entropy(logits.float(), y, weight=self.class_weights, ignore_index=self.ignore_index, label_smoothing=self.label_smoothing)
 
     def forward(self, batch: dict) -> torch.Tensor:
         return model_forward(self.model, batch, self.device)
 
     def evaluate(self, loader: DataLoader | None = None, limit: int = 0) -> dict:
-        return run_eval(self.model, loader or self.val_loader, self.class_names, self.ignore_index, self.device, self.use_amp, limit, self.val_hook, self.per_sample)
+        return run_eval(self._eval_model(), loader or self.val_loader, self.class_names, self.ignore_index, self.device, self.use_amp, limit, self.val_hook, self.per_sample)
+
+    def _is_better(self, val: dict) -> tuple[bool, float]:
+        cur = float(val.get(self.monitor, val["loss"]))
+        if not math.isfinite(cur):
+            return False, cur
+        if self.monitor_mode == "max":
+            return cur > self.best_val + self.min_delta, cur
+        return cur < self.best_val - self.min_delta, cur
 
     # -- main loop --------------------------------------------------------------
     def fit(self, wandb_mode: str = "online", wandb_project: str = wandb_utils.DEFAULT_PROJECT, run_name: str | None = None, job_type: str = "pretrain") -> dict:
@@ -270,14 +329,14 @@ class Trainer:
                     break
                 self._log_epoch(res)
                 if self.patience and self.since_best >= self.patience:
-                    log.info("early stop: no val-loss improvement > %.4f for %d epochs", self.min_delta, self.patience)
+                    log.info("early stop: no %s improvement > %.4f for %d epochs", self.monitor, self.min_delta, self.patience)
                     break
                 if self.max_steps and self.step >= self.max_steps:
                     break
         finally:
             self.save("last.pt")
             signal.signal(signal.SIGINT, old)
-        summary = {"best_val_loss": self.best_val, "epochs_run": self.epoch, "steps": self.step, "run_dir": str(self.run_dir)}
+        summary = {"best_val_loss": self.best_val, "monitor": self.monitor, "epochs_run": self.epoch, "steps": self.step, "run_dir": str(self.run_dir)}
         (self.run_dir / "summary.json").write_text(json.dumps(summary, indent=1))
         if self.wandb_run is not None:
             if (self.run_dir / "best.pt").exists() and cfg_get(self.cfg, "wandb.log_best_artifact", True):
@@ -319,8 +378,21 @@ class Trainer:
                         changed = True
         if changed:
             models.set_frozen(self.model, tuple(frozen))
-            self.optimizer = torch.optim.AdamW(models.param_groups(self.model, float(cfg_get(self.cfg, "optimizer.lr", 1e-3)), float(cfg_get(self.cfg, "optimizer.weight_decay", 1e-4)), cfg_get(self.cfg, "lr_mult")))
-            log.info("epoch %d: unfroze -> frozen parts now %s", self.epoch, frozen)
+            existing_ids = {id(prm) for g in self.optimizer.param_groups for prm in g["params"]}
+            all_groups = models.param_groups(
+                self.model,
+                float(cfg_get(self.cfg, "optimizer.lr", 1e-3)),
+                float(cfg_get(self.cfg, "optimizer.weight_decay", 1e-4)),
+                cfg_get(self.cfg, "lr_mult"),
+            )
+            f = self.lr_factor(self.step)
+            for g in all_groups:
+                new_params = [prm for prm in g["params"] if id(prm) not in existing_ids]
+                if new_params:
+                    g_new = {**g, "params": new_params, "lr": g["base_lr"] * f}
+                    self.optimizer.add_param_group(g_new)
+                    existing_ids.update(id(prm) for prm in new_params)
+            log.info("epoch %d: unfroze (preserved optimizer state) -> frozen parts now %s", self.epoch, frozen)
 
     def _train_one_epoch(self) -> EpochResult | None:
         self.model.train()
@@ -332,7 +404,8 @@ class Trainer:
             with torch.autocast("cuda", dtype=torch.float16, enabled=self.use_amp):
                 logits = self.forward(batch)
             w = batch["w"].to(self.device, non_blocking=True) if "w" in batch else None
-            loss = self.loss_fn(logits, y, w)
+            conf = batch["conf"].to(self.device, non_blocking=True) if "conf" in batch else None
+            loss = self.loss_fn(logits, y, w, conf=conf)
             if not torch.isfinite(loss):
                 log.warning("non-finite loss at step %d (all points ignored?) - skipping batch", self.step)
                 self.optimizer.zero_grad(set_to_none=True)
@@ -349,6 +422,8 @@ class Trainer:
             self.scaler.update()
             self.optimizer.zero_grad(set_to_none=True)
             self.step += 1
+            if self.ema is not None:
+                self.ema.update(self.model, self.step)
             if self.step % self.log_every == 0:
                 lr = self.optimizer.param_groups[0]["lr"]
                 log.info("epoch %d step %d  loss %.4f  lr %.2e  grad_norm %.2f  %.1f samples/s", self.epoch + 1, self.step, total / max(n, 1), lr, float(gn), n / (time.time() - t0))
@@ -361,9 +436,9 @@ class Trainer:
             return None
         self.epoch += 1
         val = self.evaluate(limit=self.limit_val_batches)
-        improved = val["loss"] < self.best_val - self.min_delta
+        improved, cur_metric = self._is_better(val)
         if improved:
-            self.best_val, self.since_best = val["loss"], 0
+            self.best_val, self.since_best = cur_metric, 0
             self.save_best()
         else:
             self.since_best += 1
@@ -376,27 +451,58 @@ class Trainer:
         with open(self.run_dir / "metrics.jsonl", "a") as fh:
             fh.write(json.dumps(row, default=float) + "\n")
         per_class = "  ".join(f"{c}={r.val.get(f'iou_{c}', float('nan')):.3f}" for c in self.class_names)
+        bal_str = f"  val_bal_loss {r.val['bal_loss']:.4f}" if "bal_loss" in r.val else ""
+        auc_str = f"  AUROC {r.val['sample_auroc']:.3f}" if "sample_auroc" in r.val else ""
         log.info(
-            "epoch %d  train_loss %.4f  val_loss %.4f  mIoU %.3f  OA %.3f  [%s]%s",
-            r.epoch, r.train_loss, r.val["loss"], r.val["miou"], r.val["oa"], per_class,
-            f"  * saved best (Δ>{self.min_delta})" if r.improved else f"  (no improvement for {self.since_best})",
+            "epoch %d  train_loss %.4f  val_loss %.4f%s%s  mIoU %.3f  OA %.3f  [%s]%s",
+            r.epoch, r.train_loss, r.val["loss"], bal_str, auc_str, r.val["miou"], r.val["oa"], per_class,
+            f"  * saved best {self.monitor} (Δ>{self.min_delta})" if r.improved else f"  (no {self.monitor} improvement for {self.since_best})",
         )
         if self.wandb_run is not None:
             import wandb
 
             log_d = {f"val/{k}": v for k, v in r.val.items() if k != "confusion" and isinstance(v, (int, float))}
-            log_d.update({"train/epoch_loss": r.train_loss, "epoch": r.epoch, "val/best_loss": self.best_val})
+            log_d.update({"train/epoch_loss": r.train_loss, "epoch": r.epoch, "val/best_monitor": self.best_val})
             cm = np.array(r.val["confusion"])
             log_d["val/confusion"] = wandb.Table(columns=["true"] + self.class_names, data=[[self.class_names[i]] + cm[i].tolist() for i in range(len(cm))])
             self.wandb_run.log(log_d, step=self.step)
 
 
-def per_sample_loss(logits, y, w, ignore_index: int, class_weights=None, label_smoothing: float = 0.0, reduction: str = "mean") -> torch.Tensor:
+def per_sample_loss(
+    logits,
+    y,
+    w,
+    ignore_index: int,
+    class_weights=None,
+    label_smoothing: float = 0.0,
+    reduction: str = "mean",
+    conf: torch.Tensor | None = None,
+    neg_conf_smoothing: float = 0.0,
+) -> torch.Tensor:
     """Cross-entropy per point x ``w`` (1 / labelled points of its sample), summed, divided by
-    the number of samples that have labelled points: every sample counts once."""
-    ce = F.cross_entropy(logits.float(), y.clamp(min=0), weight=class_weights, reduction="none", label_smoothing=label_smoothing)
-    ce = torch.where(y == ignore_index, torch.zeros_like(ce), ce)
-    total = (ce * w).sum()
+    the number of samples that have labelled points: every sample counts once.
+    When ``neg_conf_smoothing > 0`` and ``conf`` is provided (2-class fine-tuning), lower-confidence
+    automatic negatives receive softer targets proportional to ``1 - conf``."""
+    valid = y != ignore_index
+    yc = y.clamp(min=0)
+    if neg_conf_smoothing > 0.0 and conf is not None and logits.shape[1] == 2:
+        log_p = F.log_softmax(logits.float(), dim=1)
+        # Per-point smoothing eps: base label_smoothing + extra smoothing on negative points scaled by (1 - conf)
+        c_exp = conf.float().view(-1, 1).clamp(0.0, 1.0).expand_as(yc)
+        is_neg = (yc == 0).float()
+        eps = (label_smoothing + is_neg * neg_conf_smoothing * (1.0 - c_exp)).clamp(0.0, 0.45)
+        nll = -log_p.gather(1, yc.unsqueeze(1)).squeeze(1)
+        smooth_loss = -log_p.mean(dim=1)
+        ce = (1.0 - eps) * nll + eps * smooth_loss
+        if class_weights is not None:
+            ce = ce * class_weights[yc]
+    else:
+        ce = F.cross_entropy(logits.float(), yc, weight=class_weights, reduction="none", label_smoothing=label_smoothing)
+    ce = torch.where(valid, ce, torch.zeros_like(ce))
+    per_s = (ce * w).sum(1)
+    if reduction == "none":
+        return per_s
+    total = per_s.sum()
     if reduction == "sum":
         return total
     n = (w.sum(1) > 0).sum().clamp(min=1)
@@ -412,11 +518,12 @@ def model_forward(model, batch: dict, device) -> torch.Tensor:
 @torch.no_grad()
 def run_eval(model, loader, class_names, ignore_index: int, device, use_amp: bool = True, limit: int = 0, hook=None, per_sample: bool = False) -> dict:
     """Mean CE (unsmoothed - comparable across runs; per point, or per sample when
-    ``per_sample`` and the batches carry ``w``), OA, mIoU, per-class IoU/recall, confusion
-    matrix; plus whatever ``hook`` adds."""
+    ``per_sample`` and the batches carry ``w``), class-balanced per-sample ``bal_loss``,
+    OA, mIoU, per-class IoU/recall, confusion matrix; plus whatever ``hook`` adds."""
     model.eval()
     meter = ConfusionMeter(len(class_names), ignore_index, device)
     total, n_valid = 0.0, 0
+    pos_loss_sum, neg_loss_sum, n_pos, n_neg = 0.0, 0.0, 0, 0
     state = hook.start() if hook else None
     for k, batch in enumerate(loader):
         if limit and k >= limit:
@@ -426,8 +533,23 @@ def run_eval(model, loader, class_names, ignore_index: int, device, use_amp: boo
             logits = model_forward(model, batch, device)
         if per_sample and "w" in batch:
             w = batch["w"].to(device, non_blocking=True)
-            total += float(per_sample_loss(logits, y, w, ignore_index, reduction="sum"))
-            n_valid += int((w.sum(1) > 0).sum())
+            ps = per_sample_loss(logits, y, w, ignore_index, reduction="none")
+            has_w = w.sum(1) > 0
+            total += float(ps[has_w].sum())
+            n_valid += int(has_w.sum())
+            # Determine each sample's majority/own label for class-balanced validation loss
+            if "sample_label" in batch:
+                slab = batch["sample_label"].to(device)
+            else:
+                slab = ((y == 1) & (w > 0)).any(1).long()
+            pm = has_w & (slab == 1)
+            nm = has_w & (slab == 0)
+            if pm.any():
+                pos_loss_sum += float(ps[pm].sum())
+                n_pos += int(pm.sum())
+            if nm.any():
+                neg_loss_sum += float(ps[nm].sum())
+                n_neg += int(nm.sum())
         else:
             valid = int((y != ignore_index).sum())
             if valid:
@@ -437,6 +559,8 @@ def run_eval(model, loader, class_names, ignore_index: int, device, use_amp: boo
         if hook:
             hook.update(state, batch, logits)
     out = {"loss": total / max(n_valid, 1), **meter.compute(class_names)}
+    if per_sample and n_pos > 0 and n_neg > 0:
+        out["bal_loss"] = 0.5 * (pos_loss_sum / n_pos + neg_loss_sum / n_neg)
     if hook:
         out.update(hook.finish(state))
     return out

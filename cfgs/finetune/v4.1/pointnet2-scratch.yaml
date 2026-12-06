@@ -1,0 +1,8 @@
+# V4.1 PointNet++ - Scratch (random initialization, 4 surface channels).
+init:
+  arch: cfgs/pretrain/pointnet2.yaml
+  weights: null
+freeze: []
+optimizer:
+  lr: 8.0e-4
+epochs: 25

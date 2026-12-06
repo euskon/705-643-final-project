@@ -87,13 +87,16 @@ Setup & Val & Auto-lab. & Hand-gath. \\
 \paragraph{Test sets and baselines.}
 The auto-labelled test holds 276 Red River Gorge samples (121 climbable, 155 not): mapped route
 starts are climbable, and wall far from or between mapped routes is not. The area is in
-training, but test crags are spatially separated from training crags. The hand-gathered test
+training, but test crags are spatially separated from training crags; Full Test (402 samples:
+191 climbable, 211 not) adds the remaining held-out test crags. The hand-gathered test
 holds 70 points from Horseshoe Canyon (50 climbable, 20 not), labelled on site in an area never
 seen in training. The wall-geometry baseline is a logistic regression on four measurements of
 the wall at each sample (height of the point cloud, wall height, top of the labelled face, and
-share of points on rock), with no shape information.
+pretraining cliff-point share), with no shape information; fixing V4's $l \neq 2$ rock-share
+calculation (which leaked $l = -1$ \texttt{known\_tree} route proximity) lowers wall-geometry
+AUROC from 0.760\,/\,0.764\,/\,0.690 to 0.684\,/\,0.700\,/\,0.586.
 
-\subsection*{3D Model Details}
+\subsection*{3D Model Details (V4.1)}
 \paragraph{Input blocks.}
 Each block is centred on the foot of its wall, so climbable and non-climbable samples are cut
 by the same rule. Its labelled points are cliff points on a strip of the face: 2.5\,m either
@@ -101,58 +104,64 @@ side of the sample along the wall (less where a sample of the other label is clo
 behind the foot to 5\,m in front, and from 1\,m below the foot up to the wall top. From the strip
 we pick up to 12 points in each of 4 height bands; samples with fewer than 12 are dropped. All
 other points are context with no label. Coordinates are multiplied by a fixed 0.067, so the first
-neighbour search radius (0.1) is 1.5\,m on the ground (3, 6 and 12\,m in later stages); this beat
-2\,m and the earlier 0.625\,m in a scale test. The four channels were chosen by a similar test:
-return-number flags and distance to the wall were dropped. Height above ground is measured from
-the lowest bare-earth cell within 10\,m and divided by 20\,m.
+neighbour search radius (0.1) is 1.5\,m on the ground (3, 6 and 12\,m in later stages; multi-scale
+PointNet++ MSG pairs $[1.5, 3.0]$\,m at stage 1). Re-testing a 6-channel variant adding
+return-position and single-return flags (\texttt{abl4-6chan}, 3 seeds) scored 0.764 validation and
+0.746 RRG AUROC but dropped Horseshoe AUROC to 0.528, confirming the 4-channel surface set. Height
+above ground is measured from the lowest bare-earth cell within 10\,m and divided by 20\,m.
 
-\paragraph{Pretraining.}
+\paragraph{Pretraining and stem warm-start.}
 Each backbone starts from the published S3DIS \cite{armeni2016s3dis} weights (first layer
 rebuilt for our channels) and is trained for up to 100 epochs to label four classes made by
-simple rules: ground, vegetation, steep terrain and cliff. It uses height above ground and
-planarity only, since verticality helps define the cliff labels. Training blocks are 20\,m
-windows at random offsets, half of them centred on a cliff point. Cross-entropy with label
-smoothing 0.1 and square-root inverse class weights, AdamW, learning rate $10^{-3}$, effective
-batch 32.
+simple rules: ground, vegetation, steep terrain and cliff (cliff IoU 0.50 validation, 0.56 test),
+using height above ground and planarity only. When adapting the 2-channel pretrained network to
+4 fine-tuning channels in V4.1, shared channel slices (HAG, planarity), 3D relative-offset weights,
+and PointNet++ \texttt{FP0} skip weights are copied into the resized stem, new channels are
+initialised at $\mathcal{N}(0, 0.01^2)$, and rebuilt stem layers remain unfrozen in training mode at
+$1.0\times$ the learning rate across all strategies.
 
-\paragraph{Fine-tuning.}
-Every sample counts once in the loss: each labelled point is weighted by one over the number of
-labelled points in its sample. Optimiser, schedule, sampling and early stopping are those of the
-2D models (batch 16, 2-epoch warm-up, cosine decay to $10^{-6}$, 4,000 class-balanced samples per
-epoch, lowest validation loss kept, stop after 10 epochs without improvement). The strategies
-differ as follows:
+\paragraph{Fine-tuning and calibration.}
+Every sample counts once in the loss (labelled points weighted by $1 / n_{\text{lab}}$; global
+setups also supervise in-block neighbour strips at $0.25$ weight), with confidence-aware negative
+label smoothing (\texttt{neg\_confidence\_smoothing} 0.20, base smoothing 0.02). Each V4.1 run uses
+AdamW (weight decay $10^{-2}$), batch 16, 2-epoch warm-up then cosine decay to $10^{-6}$, 2,400
+class-balanced samples per epoch for 25 epochs, warmup-ramped EMA (decay 0.995), and checkpoints
+selected by class-balanced validation loss (patience 10). At inference, point logits are averaged
+per strip across 8 deterministic $\mathrm{O}(2)$ views ($4 \times 90^\circ$ rotations $\times$ 2
+mirror states), and sample probabilities are calibrated by class-balanced logistic (Platt) scaling
+\cite{platt1999probabilistic} fit strictly on validation logits.
 
 \begin{table}[h]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{4pt}
-\caption{3D fine-tuning strategies (Gradual unfr.: gradual unfreezing). $^*$Encoder, decoder and head at $0.1\times$, $0.5\times$
-and $1\times$ the LR. $^\dagger$Head first, decoder from epoch 5, encoder from epoch 10.}
+\setlength{\tabcolsep}{2.4pt}
+\caption{V4.1 3D fine-tuning strategies (3 seeds each; configs in \texttt{cfgs/finetune/v4.1/}).
+$^\ddagger$Adapted stem always trains at $1\times$ LR. $^*$Encoder, decoder and head at $0.15\times$,
+$0.5\times$ and $1\times$ LR. $^\dagger$Decoder unfreezes at epoch 3, encoder at epoch 6.}
 \label{tab:3d-setups}
 \begin{tabular}{@{}lllcc@{}}
 \toprule
-Strategy & Start & Trained & LR & Epochs \\
+Strategy & Start & Trained$^\ddagger$ & LR & Epochs \\
 \midrule
-Scratch        & random     & all              & $10^{-3}$          & 60 \\
-Encoder frozen & pretrained & decoder, head    & $10^{-3}$          & 40 \\
-All layers     & pretrained & all$^*$          & $5 \times 10^{-4}$ & 40 \\
-Gradual unfr.  & pretrained & all$^{*\dagger}$ & $5 \times 10^{-4}$ & 40 \\
+Scratch        & random     & all           & $8 \times 10^{-4}$ & 25 \\
+Encoder frozen & pretrained & stem+dec+head & $10^{-3}$          & 25 \\
+All layers     & pretrained & all$^*$       & $5 \times 10^{-4}$ & 25 \\
+Gradual unfr.  & pretrained & all$^{*\dagger}$ & $5 \times 10^{-4}$ & 25 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \paragraph{Horseshoe split tests.}
-To test whether a few examples from the new area help, we train from scratch with one part of
-Horseshoe Canyon added to training and test on the rest (Table~\ref{tab:3d-folds}). Both
-backbones fall below wall geometry on both parts. The East Side part has only 5 non-climbable
-points, so its scores are very uncertain.
+In V4, training from scratch with one part of Horseshoe Canyon added to training and testing on the
+rest (Table~\ref{tab:3d-folds}) yielded uncertain scores given the tiny non-climbable counts (15 and
+5 points); V4.1 therefore evaluates all 70 Horseshoe points strictly out-of-region across 3 seeds.
 
 \begin{table}[h]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{3pt}
-\caption{Hand-gathered AUROC with part of Horseshoe in training (from scratch). Wall: wall
-geometry.}
+\setlength{\tabcolsep}{2.8pt}
+\caption{V4 hand-gathered AUROC with part of Horseshoe in training (from scratch, 1 seed; Wall: V4
+wall geometry).}
 \label{tab:3d-folds}
 \begin{tabular}{@{}lccc@{}}
 \toprule
@@ -164,10 +173,11 @@ East Side (25 / 5)             & .448 & .456 & .528 \\
 \end{tabular}
 \end{table}
 
-\paragraph{Augmentation settings.}
-Transforms (OpenPoints): scaling, re-centring (mean subtracted, lowest point set to $z = 0$),
-rotation about the vertical axis, and coordinate noise, in that order; evaluation applies the
-re-centring only. Noise is Gaussian with standard deviation 0.002 and clipped at 0.008 in scaled
-units (3\,cm and 12\,cm). Re-ordering matters because each neighbour search keeps the first 32
-points it finds in a ball. The point choice for evaluation is seeded per sample, so every
-evaluation sees the same points.
+\paragraph{Survey-aware augmentation settings.}
+Before resampling to 4,096 points, V4.1 training applies 4\,cm Gaussian coordinate jitter (clipped
+at 15\,cm), random coarse re-voxelisation ($p=0.5$, cell $0.28\text{--}0.50$\,m), homogeneous point
+dropping ($p=0.4$, $5\text{--}40\%$ including labelled points down to an 8-point floor), and 1--3
+spherical occlusion cutouts ($p=0.4$, radius $1.0\text{--}2.5$\,m). Tensor transforms then apply
+HAG-coupled isotropic scaling ($\times 0.85\text{--}1.15$), re-centring, horizontal mirror flips
+($p=0.5$), vertical-axis rotation, and mild surface-channel Gaussian noise ($\sigma=0.02$) with 15\%
+intensity-channel dropout.

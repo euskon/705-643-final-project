@@ -1,6 +1,5 @@
-# Strategy B - freeze the encoder (the convolutional backbone), train decoder + head.
-# Keeps the generic geometry features, adapts the per-point upsampling path.
+# Strategy B - freeze the encoder (except channel-adapted first layer), train decoder + head.
 freeze: [encoder]
 optimizer:
   lr: 1.0e-3
-epochs: 40
+epochs: 25

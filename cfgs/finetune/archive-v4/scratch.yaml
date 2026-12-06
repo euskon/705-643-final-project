@@ -1,0 +1,7 @@
+# Archived V4 Baseline - random initialisation.
+init:
+  weights: null
+freeze: []
+optimizer:
+  lr: 1.0e-3
+epochs: 60

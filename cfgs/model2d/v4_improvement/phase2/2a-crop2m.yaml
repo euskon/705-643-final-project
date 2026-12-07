@@ -1,0 +1,8 @@
+# Phase 2a (added 2026-12-05): crop size 2 m, everything else = Phase 0 reference. Layer after
+#   cfgs/model2d/v4_improvement/phase0/reference.yaml  (--strategy full_discriminative)
+# Trained after the first Horseshoe look (Phase 5); its Horseshoe scores are reported separately as a later look.
+data:
+  crop_m: 2
+output:
+  dir: v4_improvement/phase2
+  tag: 2a-crop2m

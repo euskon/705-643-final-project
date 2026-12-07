@@ -128,6 +128,7 @@ Check: training and validation loss pull apart less, and the epoch-to-epoch jump
 - Dropped: a 14 m point with quarter turns only. It changes crop and augmentation at once, and Phase 1 shows a larger crop mostly feeds the terrain-above shortcut. 20 m run A (0b) remains as a loose reference.
 - Re-rasterise at about 28 m only if results keep improving towards larger sizes.
 - Expect possible losses at 5 m, since OpenStreetMap points can be a few metres off. That would still be informative.
+- **Revised 2026-12-05** ([phase2/README.md](phase2/README.md)): the sweep is now 2, 3, 5, 8 and 12 m, 5 seeds each, identical settings. 8 m replaces 7.5 m (the only crop not cut as an exact slice, with an unexplained dip). The 2 and 3 m runs (first trained as Phase 8) are part of the sweep; the sweep on Horseshoe (now including 8 m, scored 2026-12-06: 0.561) is in the Phase 2 appendix. Validation rises steadily with crop size (0.667 → 0.771); crops of 5 m and smaller beat their own rule on Red River Gorge, 8 and 12 m only match it.
 
 *Order changed 2026-12-01: backbones (was Phase 4) now come before the Horseshoe gap (was Phase 3), so we see how other architectures handle the fine-tune dataset before asking how the best ones carry over to Horseshoe.*
 
@@ -142,7 +143,7 @@ Check: training and validation loss pull apart less, and the epoch-to-epoch jump
 
 ## Phase 4: closing the auto-labelled vs hand-gathered gap (idea 2)
 
-*Skipped (decided 2026-12-02). Not run; Phase 5 follows Phase 3 directly. Kept here for the record.*
+*Fixes skipped (decided 2026-12-02). The first step, the LiDAR / terrain comparison, was run afterwards as diagnostics only (2026-12-05; no training, no data or label changes): [phase4/README.md](phase4/README.md). Horseshoe's survey is not unusual; its terrain is gentler and its not-climbable points sit at wall feet like its climbable ones.*
 
 - First, compare Horseshoe's LiDAR with the training areas: point density, share of filled-in cells (`dem_valid`), and slope distributions.
 - Then add, one at a time, on the best Phase 3 setup:
@@ -159,5 +160,27 @@ Check: training and validation loss pull apart less, and the epoch-to-epoch jump
 - No Horseshoe folds (`v4-hcr-a` / `v4-hcr-b`, which move 30 or 44 Horseshoe samples into training). All Horseshoe samples stay in test, as in the main V4 split, so Horseshoe remains an area the model has never seen.
 - Re-run saliency on the final model and compare with Phase 1.
 - Update `docs/results/model2d/writeup/results_2d.tex` and `appendix_2d.tex`.
+
+## Phase 6: context dropout (added 2026-12-05)
+
+Added after Phase 5 because of its Horseshoe result: the 12 m models lean on broad context that carries little signal at Horseshoe (Phase 5 flattening test), and Horseshoe's negatives sit at wall feet like its routes (Phase 4).
+
+- **One change on the 12 m reference:** in training, for half of the samples, flatten (set to 0 slope) every pixel farther than a random radius r ~ U(2.5, 6) m from the crop centre. Settings fixed in advance; no search.
+- **5 seeds.** Judged on validation first, with Red River Gorge and the bars as in earlier phases.
+- **Horseshoe:** read once at the end. This is a second look at the test set (the first was Phase 5), and the write-up says so.
+- **Done 2026-12-05** ([phase6/README.md](phase6/README.md)): no change on intact inputs (validation 0.767 vs 0.771, Horseshoe 0.609 vs 0.606). The model copes far better without context (0.695 vs 0.564 on validation with everything beyond 2.5 m flattened) but still uses context when it's there. The reference stays.
+
+## Phase 7: heavier augmentation on the 5 m model (added 2026-12-05)
+
+Asked for after Phase 6: the 5 m model holds up best on Horseshoe, so does pushing augmentation harder help it?
+
+- **One combined setting on the 5 m model:** shift up to 50% of the crop side (2.5 m, was 0.6 m), and height stretch U(0.5, 1.5) (was U(0.7, 1.3)). Rotation and flips unchanged. Settings fixed in advance. If it helps on validation, the two parts are separated afterwards.
+- **5 seeds,** judged on validation against the plain 5 m model (0.730).
+- **Horseshoe:** a third look at the test set, and the write-up says so.
+- **Done 2026-12-05** ([phase7/README.md](phase7/README.md)): slightly worse everywhere (validation 0.712 vs 0.730, Horseshoe 0.650 vs 0.669), and it tracks the terrain-above shortcut more. The plain 5 m model stays; the parts aren't separated.
+
+## Phase 8: merged into Phase 2 (2026-12-05)
+
+The 2 m and 3 m crops (run after Phase 7 as a pre-set pair, scored on Horseshoe as the fourth look) are now part of the Phase 2 crop sweep. Their Horseshoe result is in [the Phase 2 appendix](phase2/README.md#f-the-crop-sweep-on-horseshoe-files-in-horseshoe): Horseshoe peaks at 3 m (0.701, ensemble 0.710), within noise of 5 m (+0.03 [−0.12, +0.19]), and drops at 2 m (0.638).
 
 **Compute:** about 7–9 GPU hours in total, about 2.5 of them in Phase 0. One run takes 2–4 minutes (about 7.5 s per epoch). Use the GPU venv `deep-learning-pytorch/.venv`.

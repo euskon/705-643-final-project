@@ -1,0 +1,127 @@
+\section{Experiment 1: 2D Exploration}
+\label{sec:exp1}
+
+% Method ~330, Results ~330, Discussion ~190 words; ~70 over the 2D budget. The context-dropout / heavier-augmentation
+% result is in the appendix only. ConvNeXt V2-nano and the earlier 20 m model appear only in the appendix.
+
+We first test the cheaper of the two representations.
+Experiment 1 asks whether a 2D elevation image is enough to identify climbable rock.
+It also asks whether what the model learns generalises to an unseen region with harder, hand-gathered labels.
+
+\subsection{Method}
+\label{sec:exp1_method}
+
+\paragraph{Model.}
+Our 2D model treats each sample as a small image of the surrounding ground.
+We cut a square crop of the 0.5\,m bare-earth DEM, centred on the sample.
+Following Rafique \etal~\cite{rafique}, the network receives the east and north gradients rather than raw elevation (\cref{fig:input}).
+Gradients describe the shape of the terrain, which should determine whether rock is climbable.
+They also remove absolute elevation, which varies between regions for unrelated reasons.
+The network is an ImageNet-pretrained ResNet-18.
+We fine-tune it with weight averaging, AUROC-based checkpoint selection, and augmentation by rotation, shift and height stretch (\cref{sec:app_training}).
+All choices were made on validation, and Horseshoe was never used to select a model.
+We report the mean and standard deviation over five seeds.
+
+\paragraph{Baseline.}
+A high AUROC alone does not show that a model has learned about rock.
+Simple cues, such as the point's position on the slope, may already separate the labels.
+We therefore compare each model with a baseline we call \emph{terrain above}.
+It is the fraction of the crop's elevation range that lies above the sample, computed on the model's own crop.
+It needs no training and uses only relative elevation.
+It works because climbs start at the foot of rock walls.
+A point with much higher terrain around it is therefore likely to sit below a cliff, while a point near the top of its crop is more likely on the flat ground above one.
+A model that does no better has learned little beyond where the point sits on the slope.
+
+\paragraph{Cropping.}
+To control how much surrounding terrain the model sees, we train with crops of 2, 3, 5, 8 and 12\,m.
+All other settings are identical.
+12\,m is the largest crop that fits within the stored 20\,m images when crops are rotated by any angle.
+
+\begin{table}[t]
+  \centering
+  \setlength{\tabcolsep}{3pt}
+  % Scaled to the column width; remove the \resizebox if it fits without it.
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Val} & \multicolumn{4}{c}{Test} \\
+    \cmidrule(lr){2-3} \cmidrule(l){4-7}
+    & & & \multicolumn{2}{c}{Auto-lab.} & \multicolumn{2}{c}{Hand-gath.} \\
+    \cmidrule(lr){4-5} \cmidrule(l){6-7}
+    Crop & ResNet-18 & Baseline & ResNet-18 & Baseline & ResNet-18 & Baseline \\
+    \midrule
+    2\,m & .667\,$\pm$\,.011 & .527 & .674\,$\pm$\,.009 & .572 & .638\,$\pm$\,.018 & .426 \\
+    3\,m & .700\,$\pm$\,.008 & .627 & .689\,$\pm$\,.010 & .641 & \textbf{.701}\,$\pm$\,.041 & .603 \\
+    5\,m & .730\,$\pm$\,.011 & .663 & .715\,$\pm$\,.009 & .676 & .669\,$\pm$\,.052 & .679 \\
+    8\,m & .758\,$\pm$\,.006 & .692 & .732\,$\pm$\,.015 & .730 & .561\,$\pm$\,.018 & .661 \\
+    12\,m & \textbf{.771}\,$\pm$\,.009 & .706 & \textbf{.742}\,$\pm$\,.019 & .744 & .606\,$\pm$\,.024 & .659 \\
+    \bottomrule
+  \end{tabular}}
+  \caption{\textbf{Smaller crops weaken the shortcut and transfer better.}
+    AUROC; ResNet-18: mean\,$\pm$\,s.d.\ over five seeds.
+    Baseline: terrain above on the same crop (no training, no seed variation).
+    Auto-lab.: Red River Gorge test (276 samples, automatic labels).
+    Hand-gath.: Horseshoe (70 points, hand-gathered labels).
+    Bold: best ResNet-18 per column.}
+  \label{tab:crop}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_2d_input.pdf}
+  \caption{\textbf{The model sees only the shape of the terrain.}
+    Input for a climbable point (+): 12\,m height crop and its east and north gradients.
+    Circle: 2.5\,m around the point; dashed line: uphill/downhill divide used for region flattening.}
+  \label{fig:input}
+\end{figure}
+
+\subsection{Results}
+\label{sec:exp1_results}
+
+After tuning, the 12\,m model has the highest validation AUROC of all crops (\cref{tab:crop}).
+On the Red River Gorge test, however, it does no better than terrain above.
+This suggests it has learned little beyond the point's position on the slope.
+Occlusion saliency maps point the same way: the model attends to terrain several metres uphill of a point rather than to the point itself (\cref{sec:app_flatten}).
+We test this directly with \emph{region flattening}.
+We set the gradients in one region of the crop to zero, which turns it into flat ground, and re-score the model on every sample (\cref{fig:flatten}).
+Flattening the 2.5\,m around the point, where the rock itself lies, leaves accuracy unchanged (\cref{tab:flatten}).
+In contrast, flattening the uphill half or everything beyond 2.5\,m brings accuracy close to chance.
+Without this context, the model's scores also no longer follow terrain above.
+The model therefore judges a point mainly by how much terrain rises above it, not by the rock at the point.
+
+If this shortcut depends on wide context, smaller crops should weaken it.
+They do, but validation does not reward the change.
+As the crop shrinks, terrain above loses much more accuracy than the model (\cref{tab:crop}).
+The smaller models therefore make real use of local shape.
+Validation accuracy, however, rises steadily with crop size.
+Selecting on validation thus always favours the model with the most context and the strongest shortcut.
+Larger backbones show the same pattern: they fit the training data better but do not improve validation (\cref{sec:app_backbones}).
+
+Choosing the largest crop has a cost, but it appears only in the unseen region.
+On Horseshoe the ranking reverses.
+The 8 and 12\,m models fall below terrain above, while crops of 3--5\,m perform best (\cref{tab:crop}).
+Flattening helps explain this.
+At Horseshoe, removing everything beyond 2.5\,m barely changes the 12\,m model's accuracy (\cref{tab:flatten}).
+The context it relies on therefore carries little signal there.
+Context cannot shrink without limit.
+At 2\,m, performance falls again, because a route position that is a metre or two off leaves too little terrain to judge.
+With only 70 points, no single difference is decisive (5\,m \vs 12\,m: $+0.065$, 95\% CI $[-0.03, 0.16]$).
+Nevertheless, the pattern is consistent across crop sizes.
+
+\subsection{Discussion}
+\label{sec:exp1_discussion}
+
+Local evidence transfers better than wide context.
+Within the training regions, the 2D model gains accuracy from the surrounding terrain, mainly through a relative-elevation shortcut.
+Validation rewards this shortcut, so model selection favours the largest crop.
+In a new region, the context no longer helps, and models limited to the few metres around the point perform best.
+This raises the question for Experiment 2: does a model that works directly on the 3D points of the wall face transfer even better?
+
+The shortcut likely works in one region and not the other because Red River Gorge and Horseshoe differ.
+Red River Gorge makes up most of the validation set.
+There, routes sit on taller walls than the unclimbed rock between them (median 28\,m \vs 20\,m).
+Terrain above therefore acts as a proxy for wall height ($\rho = 0.72$).
+At Horseshoe, all walls are short (median 18\,m \vs 15\,m), so this cue carries little information.
+Horseshoe also has gentler terrain (mean slope $39^\circ$ \vs $44$--$49^\circ$).
+In addition, its labels were gathered by hand, so its negatives are verified rather than assumed.
+With only one hand-labelled region, we cannot tell which of these differences matters most.

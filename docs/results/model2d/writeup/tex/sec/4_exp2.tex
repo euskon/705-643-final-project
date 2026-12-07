@@ -1,0 +1,20 @@
+\section{Experiment 2: 3D Exploration}
+\label{sec:exp2}
+
+\TODO{Zach's section. Plan below.}
+
+% Framing: the proposal's question (is raw 3D worth it?), sharpened by Experiment 1 (does local evidence transfer?).
+%
+% - Setup (from the progress report): 20 x 20 m blocks centred on the wall foot, 4,096 points; labels on a face
+%   strip 2.5 m either side, up to the wall top; first neighbourhood radius 1.5 m; four channels (height above
+%   ground, verticality, planarity, intensity rank); PointNet++ and PointNeXt-S; scratch vs. three ways of
+%   fine-tuning a terrain-pretrained backbone.
+% - Finding 1, in-region: no 3D run beats wall geometry (best 0.752 / 0.724 vs. 0.760 / 0.764), the same
+%   ceiling as 2D.
+% - Finding 2, transfer: PointNet++ from scratch scores 0.754 on Horseshoe vs. 0.690 for wall geometry and
+%   0.669-0.701 for the best 2D crops, in line with Experiment 1. Caveats: single seed, the 8 runs span
+%   0.60-0.75, and both Horseshoe folds fall below the baseline.
+% - Finding 3, pretraining: terrain pretraining learns cliffs (IoU 0.50 / 0.56) but not climbability
+%   (AUROC 0.55 on Horseshoe) and does not beat scratch.
+% - Open question for Zach: can we test "local" directly in 3D, e.g. a smaller block or scoring with a smaller
+%   labelled strip, to mirror Experiment 1's crop sweep? Even one contrast would tie the two experiments together.

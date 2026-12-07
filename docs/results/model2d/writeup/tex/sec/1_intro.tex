@@ -1,0 +1,53 @@
+\section{Introduction}
+\label{sec:intro}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_intro_rock_examples.pdf}
+  \caption{\textbf{Steep rock is not always climbable.}
+    (a--c) Walls with established routes.
+    (d--f) Walls that climbers avoid: (d) smooth surface with few holds, (e) mossy face, (f) crumbly rock.}
+  \label{fig:rock_examples}
+\end{figure*}
+
+% ~390 words. Trim target ~330: the raptor sentence and the li2021 clause are the easiest cuts.
+
+Rock climbers find new cliffs by word of mouth and by exploring on foot.
+Guidebooks and websites list the routes that result.
+They do not list the rock that no one has examined.
+Finding it is not simple, because not every steep wall is climbable (\cref{fig:rock_examples}).
+A model that predicts where climbable rock lies would let climbers search a map rather than a hillside.
+The same model could also locate cliff habitat for nesting raptors.
+
+Airborne LiDAR makes such a model possible.
+An aircraft fires laser pulses and times their reflections, producing a 3D point cloud of the terrain.
+Most of the United States has been scanned this way, and the USGS 3D Elevation Program releases the data freely~\cite{usgs3dep}.
+The data can be represented in two ways.
+The raw points preserve overhangs and face texture.
+Point networks such as PointNet++~\cite{qi2017pointnetplusplus} and PointNeXt~\cite{qian2022pointnext} process them directly, and already classify buildings, vegetation and ground in airborne scans~\cite{li2021}.
+Alternatively, a digital elevation model (DEM) flattens the points into an image of ground height.
+This image is compact and suits standard image networks.
+DEM gradients have been used to detect archaeological ruins~\cite{albrecht} and sinkholes~\cite{rafique}.
+However, these are gentle landforms.
+Cliffs are steep, so flattening them should lose the most information.
+We therefore train both kinds of model and compare them.
+
+The main obstacle is the lack of labels.
+No dataset marks climbable rock.
+Climbing databases record only where people do climb.
+Their positions are often several metres off the rock, and they contain no examples of unclimbable rock.
+Easy negatives, such as the flat ground above a cliff, would make the task look easier than it is.
+We therefore build labels from route GPS and draw negatives from the same walls.
+We evaluate in two settings: unseen crags within the training regions, and an unseen region with hand-gathered labels.
+
+% Footnote with the data and code links (placeholders). Current git remote:
+% https://github.com/euskon/705-643-final-project (check it is public before using it).
+Our contributions are\footnote{Hand-gathered dataset: {\color{red}\url{https://huggingface.co/datasets/TODO}}.
+  Code: {\color{red}\url{https://github.com/TODO}}.}:
+\begin{itemize}
+  \item a dataset of 2,522 labelled samples from 11 US climbing areas, built by snapping drifting route GPS to the rock;
+  \item 70 hand-gathered points in a held-out region, with positions checked by LLM judges;
+  \item a comparison of a 2D CNN and 3D point networks against simple geometric baselines;
+  \item evidence that the 2D model learns a shortcut that stands in for wall height;
+  \item evidence that local terrain transfers better to a new region, and that validation within the training regions misses this.
+\end{itemize}

@@ -243,3 +243,22 @@ def test_no_maxpool_option():
     assert isinstance(model.net.maxpool, nn.Identity) and model.input_size == 64
     _, model = m2.build(m2.load_cfg("full_discriminative"), 40, 0.5, [0.0, 0.0], [1.0, 1.0])
     assert not isinstance(model.net.maxpool, nn.Identity) and model.input_size == 224
+
+
+def test_context_dropout():
+    cd = m2.context_dropout_settings({"data": {"input": "gradient"}, "context_dropout": {"p": 1.0, "r_min_m": 3.0, "r_max_m": 3.0}})
+    x = torch.ones(4, 3, 24, 24)  # 2 slope channels + a position channel, 12 m at 0.5 m
+    out = m2.context_dropout(x, cd, 2, 0.5, torch.Generator().manual_seed(0))
+    c = (torch.arange(24) + 0.5 - 12) * 0.5
+    dist = torch.hypot(*torch.meshgrid(c, c, indexing="ij"))
+    assert (out[:, :2, dist <= 3.0] == 1).all() and (out[:, :2, dist > 3.0] == 0).all()  # kept near the point, flat beyond
+    assert (out[:, 2] == 1).all() and (x == 1).all()  # position channel and the input itself untouched
+    half = dict(cd, p=0.5)
+    out = m2.context_dropout(torch.ones(400, 2, 24, 24), half, 2, 0.5, torch.Generator().manual_seed(0))
+    assert 150 < (out[:, :, 0, 0] == 0).all(1).sum() < 250  # about half the samples dropped (corners always beyond r)
+    # off by default, and refused for an input where 0 isn't flat ground
+    assert m2.context_dropout_settings(m2.load_cfg("full_discriminative")) is None
+    with pytest.raises(ValueError):
+        m2.context_dropout_settings({"data": {"input": "inbetween"}, "context_dropout": {"p": 0.5}})
+    with pytest.raises(ValueError):
+        m2.context_dropout_settings({"data": {"input": "gradient"}, "context_dropout": {"p": 0.5, "r_min_m": 4, "r_max_m": 3}})

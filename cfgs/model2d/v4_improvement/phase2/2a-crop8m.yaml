@@ -1,0 +1,7 @@
+# Phase 2a (added 2026-12-05): crop size 8 m, replacing 7.5 m (odd 15-px crop, the only one not cut as an exact slice). Everything else = Phase 0 reference. Layer after
+#   cfgs/model2d/v4_improvement/phase0/reference.yaml  (--strategy full_discriminative)
+data:
+  crop_m: 8
+output:
+  dir: v4_improvement/phase2
+  tag: 2a-crop8m

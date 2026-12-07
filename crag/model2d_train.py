@@ -202,6 +202,7 @@ def load_cfg(strategy_file: str | Path, overrides: list[str] = (), files: list[s
     if cfg["data"]["input"] not in INPUTS:
         raise ValueError(f"data.input must be one of {list(INPUTS)}")
     aug_settings(cfg)  # fail early on a bad augment block
+    context_dropout_settings(cfg)
     if cfg.get("selection", {}).get("rule", "val_loss") not in SELECTION_RULES:
         raise ValueError(f"selection.rule must be one of {SELECTION_RULES}")
     return cfg
@@ -413,6 +414,38 @@ def augment_batch(x: torch.Tensor, aug: dict | None, k: int, res_m: float, gen: 
     return sample_crops(x, crop_grid(n, k, res_m, angle, flip, shift), stretch)
 
 
+def context_dropout_settings(cfg: dict) -> dict | None:
+    """The ``context_dropout`` setting as ``{p, r_min_m, r_max_m}``, or None when off (``p`` = 0, the default)."""
+    c = cfg.get("context_dropout") or {}
+    unknown = set(c) - {"p", "r_min_m", "r_max_m"}
+    if unknown:
+        raise ValueError(f"unknown context_dropout keys {sorted(unknown)}")
+    out = {"p": float(c.get("p", 0.0)), "r_min_m": float(c.get("r_min_m", 2.5)), "r_max_m": float(c.get("r_max_m", 6.0))}
+    if out["p"] == 0.0:
+        return None
+    if not 0.0 < out["p"] <= 1.0 or not 0.0 < out["r_min_m"] <= out["r_max_m"]:
+        raise ValueError("context_dropout needs 0 < p <= 1 and 0 < r_min_m <= r_max_m")
+    if cfg["data"]["input"] != "gradient":
+        raise ValueError("context_dropout needs data.input: gradient (0 in its normalised input = flat ground)")
+    return out
+
+
+def context_dropout(x: torch.Tensor, cd: dict, n_data: int, res_m: float, gen: torch.Generator) -> torch.Tensor:
+    """Training only: for a random share ``p`` of the samples, set the data channels of the normalised model input
+    ``x`` (B, C, k, k) to 0 (= flat ground for the gradient input) beyond a random radius U(r_min_m, r_max_m) from
+    the crop centre. Forces the model to use the terrain near the point instead of the broad context.
+    The position channel, if any, is left alone."""
+    b, k = len(x), x.shape[-1]
+    drop = torch.rand(b, generator=gen) < cd["p"]
+    r = cd["r_min_m"] + (cd["r_max_m"] - cd["r_min_m"]) * torch.rand(b, generator=gen)
+    c = (torch.arange(k, dtype=torch.float32) + 0.5 - k / 2) * res_m
+    dist = torch.hypot(*torch.meshgrid(c, c, indexing="ij"))  # (k, k) metres from the crop centre
+    outside = (dist[None] > r[:, None, None]) & drop[:, None, None]  # (B, k, k)
+    out = x.clone()
+    out[:, :n_data] = out[:, :n_data].masked_fill(outside.to(x.device)[:, None], 0.0)
+    return out
+
+
 def position_map(n: int) -> torch.Tensor:
     """(1, 1, n, n) distance of each pixel centre from the image centre, in half-widths."""
     c = (torch.arange(n, dtype=torch.float32) + 0.5 - n / 2) / (n / 2)
@@ -618,9 +651,11 @@ def train(cfg: dict, run_dir: Path, device: str = "cuda") -> dict:
     y_train = torch.as_tensor(split["train"]["label"].to_numpy(), dtype=torch.float32, device=device)
     y_val = split["val"]["label"].to_numpy()
     bs = int(cfg["batch_size"])
-    log.info("%s: %d train / %d val samples, input %s%s, %s, frozen %s, crop %.1f m, augment %s, EMA %s, selection %s",
+    cd = context_dropout_settings(cfg)
+    n_data = 2 if kind == "gradient" else 3
+    log.info("%s: %d train / %d val samples, input %s%s, %s, frozen %s, crop %.1f m, augment %s, context dropout %s, EMA %s, selection %s",
              run_dir.name, len(split["train"]), len(split["val"]), kind, " + position" if cfg["data"]["position_channel"] else "",
-             cfg["model"]["arch"], sorted(frozen) or "none", k * res_m, aug, "on" if ema else "off", rule)
+             cfg["model"]["arch"], sorted(frozen) or "none", k * res_m, aug, cd or "off", "on" if ema else "off", rule)
 
     best, best_epoch, best_val_loss, rows, step = -math.inf, -1, math.nan, [], 0
     for epoch in range(int(cfg["epochs"])):
@@ -637,9 +672,11 @@ def train(cfg: dict, run_dir: Path, device: str = "cuda") -> dict:
         losses = []
         for i in range(0, len(order), bs):
             idx = order[i : i + bs]
-            x = augment_batch(data["train"][idx], aug, k, res_m, gen)
+            x = pipe(augment_batch(data["train"][idx], aug, k, res_m, gen))
+            if cd is not None:  # no random draws when off, so older runs reproduce exactly
+                x = context_dropout(x, cd, n_data, res_m, gen)
             with torch.autocast("cuda", dtype=torch.float16, enabled=scaler.is_enabled()):
-                loss = F.binary_cross_entropy_with_logits(model(pipe(x)).float(), y_train[idx])
+                loss = F.binary_cross_entropy_with_logits(model(x).float(), y_train[idx])
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)

@@ -1,0 +1,16 @@
+setup,crop_m,run,seed,best_epoch,epochs_run,val_auroc,rrg_auroc,hcr_all_auroc,hcr_hand_auroc,hcr_hm_auroc,hcr_bal_acc_valcut,hcr_climb_found,hcr_nc_rejected
+"ResNet-18, 12 m",12,v4_improvement\phase0\0c-lr5e-4-wd0.05-full_discriminative-s0,0,13,24,0.7749,0.7184,0.6133,0.628,0.6,0.5633,0.46,0.7
+"ResNet-18, 12 m",12,v4_improvement\phase0\0c-lr5e-4-wd0.05-full_discriminative-s1,1,15,26,0.7697,0.7385,0.5808,0.585,0.575,0.5742,0.44,0.7
+"ResNet-18, 12 m",12,v4_improvement\phase0\0c-lr5e-4-wd0.05-full_discriminative-s2,2,15,26,0.7775,0.7666,0.635,0.624,0.6028,0.6017,0.62,0.55
+"ResNet-18, 12 m",12,v4_improvement\phase5\5-r18-12m-full_discriminative-s3,3,14,25,0.7777,0.7312,0.6125,0.615,0.6069,0.5875,0.8,0.35
+"ResNet-18, 12 m",12,v4_improvement\phase5\5-r18-12m-full_discriminative-s4,4,16,27,0.7559,0.7559,0.5667,0.576,0.5639,0.4967,0.66,0.35
+"ResNet-18, 12 m + context dropout",12,v4_improvement\phase6\6-ctxdrop-full_discriminative-s0,0,22,33,0.7642,0.7325,0.6137,0.6295,0.6417,0.5725,0.52,0.6
+"ResNet-18, 12 m + context dropout",12,v4_improvement\phase6\6-ctxdrop-full_discriminative-s1,1,16,27,0.7669,0.7394,0.5775,0.586,0.5889,0.585,0.42,0.75
+"ResNet-18, 12 m + context dropout",12,v4_improvement\phase6\6-ctxdrop-full_discriminative-s2,2,20,31,0.7665,0.7309,0.6204,0.617,0.6097,0.5825,0.54,0.6
+"ResNet-18, 12 m + context dropout",12,v4_improvement\phase6\6-ctxdrop-full_discriminative-s3,3,18,29,0.7791,0.7588,0.6133,0.596,0.575,0.515,0.78,0.2
+"ResNet-18, 12 m + context dropout",12,v4_improvement\phase6\6-ctxdrop-full_discriminative-s4,4,11,22,0.7587,0.7467,0.5842,0.619,0.6264,0.5558,0.32,0.8
+"ResNet-18, 5 m",5,v4_improvement\phase2\2a-crop5m-full_discriminative-s0,0,24,35,0.725,0.7172,0.5967,0.605,0.5819,0.575,0.9,0.25
+"ResNet-18, 5 m",5,v4_improvement\phase2\2a-crop5m-full_discriminative-s1,1,26,37,0.7426,0.7238,0.6517,0.69,0.6819,0.6192,0.78,0.5
+"ResNet-18, 5 m",5,v4_improvement\phase2\2a-crop5m-full_discriminative-s2,2,24,35,0.7167,0.7195,0.6804,0.726,0.7194,0.6208,0.7,0.6
+"ResNet-18, 5 m",5,v4_improvement\phase5\5-r18-5m-full_discriminative-s3,3,35,40,0.7267,0.7132,0.5992,0.623,0.6319,0.5883,0.76,0.45
+"ResNet-18, 5 m",5,v4_improvement\phase5\5-r18-5m-full_discriminative-s4,4,26,37,0.7396,0.7006,0.6508,0.7,0.6972,0.6242,0.54,0.8

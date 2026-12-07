@@ -35,6 +35,10 @@ augment: true                 # random rotation by 90 deg steps + mirror flip, b
 #   augment: {rotate: any, flip: true, shift_frac: 0.125, stretch: [0.7, 1.3]}
 #     rotate: none | quarter | any; shift_frac: max crop-centre shift as a share of the crop side (any direction);
 #     stretch: heights x U(low, high). Crop + shift + rotation must stay inside the stored pixels (crag/model2d_raster.max_shift_m)
+context_dropout:              # training only: for a share p of samples, flatten the input beyond U(r_min_m, r_max_m) from the crop centre
+  p: 0.0                      # 0 = off (v4_improvement phase 6 uses 0.5)
+  r_min_m: 2.5
+  r_max_m: 6.0
 batch_size: 16                # = 3D effective batch (8 x grad accumulation 2)
 epochs: 40
 use_amp: true

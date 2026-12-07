@@ -4,10 +4,10 @@ how closely each model tracks the shortcut, and training-sample scores (plain ce
 
     python scripts/model2d/v4_improvement/phase2/crop_summary.py
 
-Runs: ``runs/model2d/v4_improvement/phase2/2a-crop*`` and ``2b-*`` plus the 12 m Phase 0 reference
-(``0c-lr5e-4-wd0.05``, identical settings). Bars: ``runs/model2d/v4_improvement/phase0/baselines/<baseline>-crop<c>m``.
+Runs: ``runs/model2d/v4_improvement/phase2/2a-crop*`` and ``2b-*``, plus the 12 m Phase 0 reference
+(``0c-lr5e-4-wd0.05``) and the Phase 5 seeds 3-4 of 5 m and 12 m (identical settings). Bars: ``runs/model2d/v4_improvement/phase0/baselines/<baseline>-crop<c>m``.
 Writes ``docs/results/model2d/v4_improvement/phase2/crop_runs.csv`` (per run) and ``crop_summary.csv`` (per setting).
-Horseshoe is not used (ground rules).
+Horseshoe is not used here (ground rules); see ``crop_horseshoe.py`` for the later Horseshoe look.
 """
 
 from __future__ import annotations
@@ -29,11 +29,15 @@ from crag import model2d_train as m2
 
 OUT = ROOT / "docs" / "results" / "model2d" / "v4_improvement" / "phase2"
 P0 = m2.RUNS_DIR / "v4_improvement" / "phase0"
-# setting -> (crop m, run-name stem under runs/model2d/v4_improvement/)
-RUNS = {"5 m": (5, "phase2/2a-crop5m"), "7.5 m": (7.5, "phase2/2a-crop7.5m"), "10 m": (10, "phase2/2a-crop10m"),
-        "12 m": (12, "phase0/0c-lr5e-4-wd0.05"),
-        "5 m, input 112": (5, "phase2/2b-crop5m-in112"), "5 m, input 224, no max-pool": (5, "phase2/2b-crop5m-in224-nomp"),
-        "5 m, input 112, no max-pool": (5, "phase2/2b-crop5m-in112-nomp"), "5 m, input 64, no max-pool": (5, "phase2/2b-crop5m-in64-nomp")}
+# setting -> (crop m, run-name stems under runs/model2d/v4_improvement/). Main sweep: 2, 3, 5, 8, 12 m, 5 seeds each,
+# identical settings (5 m and 12 m seeds 3-4 were trained in Phase 5 with the same configs). 7.5 m (odd 15-px crop,
+# the only one not cut as an exact slice) and 10 m are the original 3-seed runs, kept for the record.
+RUNS = {"2 m": (2, ["phase2/2a-crop2m"]), "3 m": (3, ["phase2/2a-crop3m"]),
+        "5 m": (5, ["phase2/2a-crop5m", "phase5/5-r18-5m"]), "8 m": (8, ["phase2/2a-crop8m"]),
+        "12 m": (12, ["phase0/0c-lr5e-4-wd0.05", "phase5/5-r18-12m"]),
+        "7.5 m (old)": (7.5, ["phase2/2a-crop7.5m"]), "10 m (old)": (10, ["phase2/2a-crop10m"]),
+        "5 m, input 112": (5, ["phase2/2b-crop5m-in112"]), "5 m, input 224, no max-pool": (5, ["phase2/2b-crop5m-in224-nomp"]),
+        "5 m, input 112, no max-pool": (5, ["phase2/2b-crop5m-in112-nomp"]), "5 m, input 64, no max-pool": (5, ["phase2/2b-crop5m-in64-nomp"])}
 GROUPS = {"val": lambda p: p["split"] == "val", "rrg": lambda p: (p["split"] == "test") & (p["slug"] == "red-river-gorge")}
 
 
@@ -43,10 +47,10 @@ def auroc(p: pd.DataFrame, col: str = "score") -> float:
 
 def main() -> None:
     rows = []
-    for setting, (crop, stem) in RUNS.items():
+    for setting, (crop, stems) in RUNS.items():
         bars = {b: pd.read_csv(P0 / "baselines" / f"{b}-crop{crop:g}m" / "predictions_best.csv").set_index("sample_id")["score"]
                 for b in ("terrain_above", "slope_max")}
-        for run in sorted((m2.RUNS_DIR / "v4_improvement").glob(f"{stem}-full_discriminative-s*")):
+        for run in sorted(r for stem in stems for r in (m2.RUNS_DIR / "v4_improvement").glob(f"{stem}-full_discriminative-s*")):
             p = pd.read_csv(run / "predictions_best.csv")
             p["terrain_above"] = p["sample_id"].map(bars["terrain_above"])
             p["slope_max"] = p["sample_id"].map(bars["slope_max"])

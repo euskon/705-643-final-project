@@ -1,0 +1,13 @@
+metric,label,group,hcr_median,hcr_q25,hcr_q75,rest_median,rest_q25,rest_q75,rrg_median,hcr_median_pct_of_rest,ks,area_median_min,area_median_max,hcr_outside_area_range
+returns_per_m2,returns per m² (all),survey,5.5729,4.8628,7.6788,8.2257,5.8715,10.6701,7.8333,19.0768,0.341,4.9792,49.1389,False
+ground_per_m2,ground returns per m² (20 m block),survey,2.305,2.0481,3.0588,1.055,0.7694,1.565,0.965,86.1111,0.7491,0.965,14.0875,False
+frac_no_return,share of cells with no return,survey,0.2439,0.1914,0.2839,0.1615,0.1042,0.2205,0.1719,82.2304,0.4014,0.0,0.2309,True
+frac_filled,share of cells with filled-in height,survey,0.5616,0.5286,0.5933,0.7865,0.6927,0.8507,0.8056,12.5817,0.7385,0.1111,0.8056,False
+steep_returns_per_m2,returns per m² on steep cells,survey,5.2438,4.4793,6.8989,7.9108,5.5737,10.7933,7.4361,20.098,0.3438,5.5,49.0059,True
+steep_frac_filled,filled-in share on steep cells,survey,0.7455,0.6505,0.8067,0.8519,0.7453,0.9087,0.8693,25.0408,0.4459,0.0979,0.8693,False
+point_frac_filled,filled-in share within 2.5 m of the point,survey,0.5625,0.5,0.6625,0.8,0.675,0.875,0.825,14.1748,0.6302,0.1125,0.825,False
+frac_steep,share of steep cells (> 45°),terrain,0.3715,0.2891,0.4319,0.4826,0.3976,0.5747,0.4722,18.5049,0.4128,0.4722,0.5903,True
+slope_mean,mean slope (°),terrain,39.3345,34.8988,42.6397,47.9855,43.9499,51.774,48.0756,7.5572,0.5778,43.8189,48.7626,True
+slope_p90,90th-percentile slope (°),terrain,79.0257,75.3333,80.5611,79.2104,72.7571,82.792,80.056,49.2239,0.2119,65.56,80.056,False
+relief_m,relief (m),terrain,20.09,16.6937,26.3188,27.4541,20.6216,34.2143,28.9433,23.4477,0.3876,14.985,28.9433,False
+terrain_above,terrain above the point (0-1),terrain,0.8645,0.8104,0.9073,0.8048,0.6864,0.8688,0.8211,73.3252,0.2854,0.6464,0.8211,True

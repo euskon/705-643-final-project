@@ -34,7 +34,7 @@ from crag import model2d_train as m2
 from crag.model2d_raster import CHANNELS
 
 OUT = ROOT / "docs" / "results" / "model2d" / "v4_improvement" / "phase2" / "fig_crop_resize.png"
-RUNS = {5: "phase2/2a-crop5m", 7.5: "phase2/2a-crop7.5m", 10: "phase2/2a-crop10m", 12: "phase0/0c-lr5e-4-wd0.05"}
+RUNS = {2: "phase2/2a-crop2m", 3: "phase2/2a-crop3m", 5: "phase2/2a-crop5m", 8: "phase2/2a-crop8m", 12: "phase0/0c-lr5e-4-wd0.05"}
 INK, INK2, SURFACE = "#2b2b29", "#6b6b67", "#fcfcfb"
 SEQ = LinearSegmentedColormap.from_list("seq", ["#fcfcfb", "#cde2fb", "#6da7ec", "#256abf", "#104281"])
 BOX = "#eb6834"

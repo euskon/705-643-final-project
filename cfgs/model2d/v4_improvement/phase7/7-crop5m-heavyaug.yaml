@@ -1,0 +1,7 @@
+# Phase 7: heavier augmentation on the 5 m model. Layer after phase0/reference.yaml and phase2/2a-crop5m.yaml.
+# Shift up to 50% of the crop side (2.5 m) instead of 12.5% (0.6 m), and height stretch U(0.5, 1.5) instead of
+# U(0.7, 1.3). Rotation (any angle) and flips as before. Settings fixed in advance; one combined setting.
+augment: {rotate: any, flip: true, shift_frac: 0.5, stretch: [0.5, 1.5]}
+output:
+  dir: v4_improvement/phase7
+  tag: 7-crop5m-heavyaug

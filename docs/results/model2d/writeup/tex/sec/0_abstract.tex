@@ -1,0 +1,14 @@
+% Sketch only: the 3D sentences follow Zach's progress report and need checking once Experiment 2 is written.
+\begin{abstract}
+Can deep networks find climbable rock in public airborne LiDAR?
+We also ask whether the raw point cloud is worth its cost over a top-down elevation image.
+No labelled data exist, so we build 2,522 samples across 11 US climbing areas from climbers' route GPS.
+We also hold out one region with 70 hand-gathered points.
+A 2D CNN scores well on unseen crags in its training regions.
+However, it mainly learns how much terrain rises above a point.
+This cue stands in for wall height and fails in the new region.
+Smaller crops weaken the shortcut and transfer better.
+A 3D point network, which uses only local neighbourhoods, matches a wall-geometry baseline within the training regions.
+It also leads in the new region, though not decisively.
+Validation drawn from the training regions cannot detect these trade-offs.
+\end{abstract}

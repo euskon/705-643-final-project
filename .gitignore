@@ -22,3 +22,6 @@ wandb/
 .keys
 *.key
 .env
+
+# write-up drafts
+docs/results/model2d/writeup/

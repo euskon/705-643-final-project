@@ -1,0 +1,4 @@
+setup,n_seeds,best_epoch_mean,best_epoch_std,epochs_run_mean,epochs_run_std,val_auroc_mean,val_auroc_std,rrg_auroc_mean,rrg_auroc_std,hcr_all_auroc_mean,hcr_all_auroc_std,hcr_hand_auroc_mean,hcr_hand_auroc_std,hcr_hm_auroc_mean,hcr_hm_auroc_std,hcr_bal_acc_valcut_mean,hcr_bal_acc_valcut_std,hcr_climb_found_mean,hcr_climb_found_std,hcr_nc_rejected_mean,hcr_nc_rejected_std
+"ResNet-18, 12 m",5,14.6,1.1402,25.6,1.1402,0.7711,0.0091,0.7421,0.0193,0.6017,0.0275,0.6056,0.0236,0.5897,0.0191,0.5647,0.0406,0.596,0.1493,0.53,0.1754
+"ResNet-18, 12 m + context dropout",5,17.4,4.219,28.4,4.219,0.7671,0.0075,0.7417,0.0114,0.6018,0.0195,0.6095,0.0179,0.6083,0.0271,0.5622,0.0288,0.516,0.1717,0.59,0.2356
+"ResNet-18, 5 m",5,27.0,4.5826,36.8,2.0494,0.7301,0.0108,0.7149,0.0089,0.6357,0.0365,0.6688,0.0521,0.6625,0.0553,0.6055,0.0223,0.736,0.1315,0.52,0.2019

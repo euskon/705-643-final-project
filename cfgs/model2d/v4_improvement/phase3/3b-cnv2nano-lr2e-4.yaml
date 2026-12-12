@@ -1,0 +1,11 @@
+# Phase 3b: backbone timm:convnextv2_nano.fcmae_ft_in22k_in1k, head rate 2.0e-4 (backbone 0.1x), 5 m crop. Layer after phase0/reference.yaml.
+model:
+  arch: timm:convnextv2_nano.fcmae_ft_in22k_in1k
+  drop_path: 0.1
+optimizer:
+  lr: 2.0e-4
+output:
+  dir: v4_improvement/phase3
+  tag: 3b-cnv2nano-lr2e-4
+data:
+  crop_m: 5

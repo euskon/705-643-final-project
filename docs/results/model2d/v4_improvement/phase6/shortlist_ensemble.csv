@@ -1,0 +1,4 @@
+setup,n_seeds,val_auroc,rrg_auroc,hcr_all_auroc,hcr_hand_auroc,hcr_hm_auroc
+"ResNet-18, 12 m",5,0.777,0.7463,0.6092,0.611,0.6
+"ResNet-18, 12 m + context dropout",5,0.7742,0.7448,0.6033,0.61,0.6028
+"ResNet-18, 5 m",5,0.7378,0.7235,0.645,0.682,0.6708

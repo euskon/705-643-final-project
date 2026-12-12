@@ -1,0 +1,95 @@
+% 2D model details. Fragment: \input{} it into the appendix; referenced from results_2d.tex.
+% Needs \usepackage{booktabs}. Numbers: docs/results/model2d/v4/README.md and comparison.csv;
+% settings: cfgs/model2d/*.yaml and crag/model2d_train.py.
+
+\section{2D Model Details}
+\label{app:2d}
+
+\paragraph{Input images.}
+Each sample becomes a $40 \times 40$ grid of 0.5\,m cells centred on the sample point, north up.
+Every cell stores the bare-earth elevation (lowest ground return; cells without one are
+interpolated), the lowest and highest return of any kind, and the return count. Heights are in
+metres above the image's lowest cell. We test two inputs built from these layers:
+\begin{itemize}
+\item \emph{Gradient} (2 channels): the rise of the bare-earth elevation per metre going east
+and going north \cite{rafique2022}, divided by its training-set root mean square (2.39).
+\item \emph{In-between} (3 channels): lowest return, highest return and return count, each
+standardised by its training-set mean and standard deviation.
+\end{itemize}
+
+\paragraph{Backbone.}
+ResNet-18 was designed for $224 \times 224$ colour images, so each input is enlarged to
+$224 \times 224$ by bilinear interpolation and the first convolution is replaced by one that
+takes 2 or 3 channels. From ImageNet weights, the 3-channel input keeps the pretrained colour
+filters unchanged; for the 2-channel input, each filter's weights are averaged over its three
+colour channels, copied to both input channels and scaled by $3/2$, so the filter responds with
+the same overall strength. Models trained from scratch start this layer from random weights.
+The final layer is replaced by a single output; its sigmoid is the probability of climbable.
+
+\paragraph{Training.}
+Binary cross-entropy, AdamW (weight decay $10^{-4}$), batch size 16, a 2-epoch warm-up then
+cosine decay to $10^{-6}$, gradient clipping at 10, and mixed precision. Each epoch draws 4,000
+training samples with replacement, half from each class and weighted by label confidence.
+Images are randomly rotated by multiples of $90^\circ$ and mirrored; gradients are computed
+after the transform, so the channels always mean east and north. Training stops after 10 epochs
+without improvement in validation loss, and the checkpoint with the lowest validation loss is
+kept. The three setups differ as follows:
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{2D training setups. LR: learning rate. $^*$Backbone at $0.1\times$ the LR.}
+\label{tab:2d-setups}
+\begin{tabular}{@{}lllcc@{}}
+\toprule
+Setup & Start & Trained & LR & Epochs \\
+\midrule
+Scratch        & random   & all          & $10^{-3}$          & 60 \\
+Linear probe   & ImageNet & final layer  & $10^{-3}$          & 30 \\
+Full fine-tune & ImageNet & all$^*$      & $5 \times 10^{-4}$ & 40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Full results.}
+Table~\ref{tab:2d-full} adds the in-between input. Gradients beat in-between images on
+validation and the auto-labelled test for every setup. In-between from scratch has the best 2D
+hand-gathered AUROC (0.679), but within the uncertainty of that 70-point test (one run's 95\%
+bootstrap interval spans about $\pm 0.15$). Each hand-gathered point's position was rated high,
+medium or low confidence; leaving out the 12 low-confidence points changes each 2D setup's AUROC
+by at most 0.03.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\caption{AUROC of all 2D setups (3-seed mean $\pm$ s.d., leading zeros omitted).}
+\label{tab:2d-full}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{Test} \\
+\cmidrule(l){3-4}
+Setup & Val & Auto-lab. & Hand-gath. \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Gradient input}} \\
+\quad Full fine-tune & $.754 \pm .014$ & .718 & $.653 \pm .066$ \\
+\quad Scratch        & $.744 \pm .006$ & .739 & $.618 \pm .016$ \\
+\quad Linear probe   & $.722 \pm .006$ & .702 & $.645 \pm .032$ \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{In-between input}} \\
+\quad Full fine-tune & $.730 \pm .029$ & .671 & $.591 \pm .044$ \\
+\quad Scratch        & $.725 \pm .022$ & .706 & $.679 \pm .030$ \\
+\quad Linear probe   & $.642 \pm .020$ & .591 & $.657 \pm .040$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Test sets and baselines.}
+The auto-labelled test holds 276 Red River Gorge samples (121 climbable, 155 not): mapped route
+starts are climbable, and wall far from or between mapped routes is not. The area is in
+training, but test crags are spatially separated from training crags. The hand-gathered test
+holds 70 points from Horseshoe Canyon (50 climbable, 20 not), labelled on site in an area never
+seen in training. The wall-geometry baseline is a logistic regression on four measurements of
+the wall at each sample (height of the point cloud, wall height, top of the labelled face, and
+share of points on rock), with no shape information.

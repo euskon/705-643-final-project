@@ -1,0 +1,78 @@
+\section{Data and Labelling}
+\label{sec:data}
+
+% ~370 words plus Tab. 1. Left out (no label appendix): the documentation thresholds for band negatives
+% (>=3 routes within 75 m, >=60% of the wall's Mountain Project routes mapped), the snap-direction detail,
+% and the judges' calibration on 31 control points. Counts from data/finetune/v4/index.csv; the 4 far-cliff
+% samples at Horseshoe are not scored and are left out.
+
+\subsection{Data}
+\label{sec:data_sources}
+
+We use airborne LiDAR from the USGS 3D Elevation Program~\cite{usgs3dep}.
+From the points the provider classifies as ground, we build a bare-earth elevation grid, which removes vegetation.
+The 2D model reads this grid, and the 3D model reads the points directly.
+
+\paragraph{Training data.}
+Route positions come from two climbing databases.
+Mountain Project lists routes with names, grades and lengths, but its coordinates mark whole walls and are often tens of metres off.
+OpenStreetMap, edited through OpenClimbing~\cite{openclimbing}, records where individual routes start.
+We take each route's position from OpenStreetMap and keep the route only if it matches a documented Mountain Project route, by direct link or by name and grade.
+The data cover ten US climbing areas, and Red River Gorge, Kentucky, supplies most samples.
+
+\paragraph{Holdout data.}
+Horseshoe Canyon Ranch, Arkansas, has no route data in OpenStreetMap.
+We recorded GPS waypoints there on site.
+This region is never used for training or model selection.
+
+\subsection{Labels}
+\label{sec:labels}
+
+\paragraph{Automatic labels.}
+Each matched route is a climbable sample.
+Unclimbable rock is never recorded, so negatives must be inferred.
+\emph{Band negatives} lie on the same cliff as documented routes, 10--40\,m from the nearest one.
+We keep them only on well-documented walls, where unclimbed rock is more likely poor rock than an unmapped route.
+\emph{Far-cliff negatives} are steep walls more than 300\,m from any known route.
+These negatives remain noisy.
+Tested at Horseshoe, band negatives were correct only 42--68\% of the time.
+
+\paragraph{Hand labels.}
+At Horseshoe, each waypoint was labelled on site as climbable or unclimbable.
+These are the only verified negatives in the dataset.
+
+\paragraph{Snapping and LLM judges.}
+Database and GPS coordinates both drift several metres from the rock.
+We detect walls as steep cells on the bare-earth grid and snap every point to the foot of the nearest wall at least 6\,m tall.
+Every sample, climbable or not, is centred on its wall foot, so its position does not reveal its label.
+For the Horseshoe points, LLM judges (Claude subagents) reviewed every snap using a map image and measurements.
+Two judges independently examined each of the three wall sections, and a third judge per section settled disagreements (nine judges in total).
+They agreed on 89\% of points, moved 15 points (median 3.1\,m) and dropped 13 that had no suitable wall.
+
+\subsection{Splits}
+\label{sec:splits}
+
+Nearby samples share terrain, so a random split would leak information.
+We therefore group crags within 150\,m of each other and assign whole groups to training, validation or test (\cref{tab:data}).
+The \emph{Red River Gorge test} contains unseen crags in the main training region.
+\emph{Horseshoe} is an unseen region with hand labels.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \begin{tabular}{@{}lllrr@{}}
+    \toprule
+    Type & Source & Label generation & \# climbable & \# unclimbable \\
+    \midrule
+    Train & OpenStreetMap + Mountain Project & automatic & 927 & 802 \\
+    Val & OpenStreetMap + Mountain Project & automatic & 133 & 258 \\
+    Test & OpenStreetMap + Mountain Project & automatic & 141 & 187 \\
+    Holdout (test only) & Horseshoe waypoints & hand & 50 & 20 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Only the holdout region is labelled by hand.}
+    Each sample is one individual climbable route or one unclimbable spot on a wall.
+    Automatic unclimbable samples combine band and far-cliff negatives.
+    Test results use the 276 test samples from Red River Gorge.}
+  \label{tab:data}
+\end{table*}

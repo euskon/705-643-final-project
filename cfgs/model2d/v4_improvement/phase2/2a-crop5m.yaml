@@ -1,0 +1,7 @@
+# Phase 2a: crop size 5 m, everything else = Phase 0 reference. Layer after
+#   cfgs/model2d/v4_improvement/phase0/reference.yaml  (--strategy full_discriminative)
+data:
+  crop_m: 5
+output:
+  dir: v4_improvement/phase2
+  tag: 2a-crop5m

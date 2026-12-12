@@ -1,0 +1,171 @@
+% Appendix: extra pages after the references; not counted toward the 4-page limit.
+\clearpage
+\appendix
+% Appendix figures and tables are numbered A1, A2, ... so references from the main text read as appendix items.
+\setcounter{figure}{0}
+\setcounter{table}{0}
+\renewcommand{\thefigure}{A\arabic{figure}}
+\renewcommand{\thetable}{A\arabic{table}}
+\renewcommand{\theHfigure}{A\arabic{figure}} % unique hyperref anchors after the reset
+\renewcommand{\theHtable}{A\arabic{table}}
+
+\section{2D model supplementary materials}
+\label{sec:app_2d}
+
+\subsection{Training details}
+\label{sec:app_training}
+
+% Sources: docs/results/model2d/v4_improvement/phase0/README.md, cfgs/model2d/v4_improvement/phase0/reference.yaml,
+% cfgs/model2d/full_discriminative.yaml, cfgs/model2d/default.yaml, crag/model2d_train.py.
+
+\paragraph{Input and network.}
+Each crop is sampled at 0.5\,m, so a 12\,m crop is $24 \times 24$ pixels.
+The two gradient channels are enlarged to $224 \times 224$ before the network.
+The first layer of ResNet-18 expects three colour channels.
+We therefore give each gradient channel the mean of the pretrained colour filters, rescaled so the layer's response keeps its size.
+A single output unit gives the logit for ``climbable''.
+
+\paragraph{Optimisation.}
+All layers are trained, with the pretrained backbone at one tenth of the head's learning rate.
+We use AdamW with a head learning rate of $5 \times 10^{-4}$ and weight decay 0.05.
+The rate warms up for two epochs and then follows a cosine decay to $10^{-6}$.
+The loss is binary cross-entropy.
+Each epoch draws 4,000 class-balanced training samples with replacement, in batches of 16.
+Training runs for at most 40 epochs and stops early after 10 epochs without improvement.
+
+\paragraph{Weight averaging and selection.}
+We keep an exponential moving average of the weights, with decay 0.999.
+Validation, checkpoint selection and testing all use the averaged weights.
+The decay starts low and rises as $k/(k+1)$ at step $k$, so early steps do not dominate the average.
+Averaging makes validation stable: AUROC now changes by 0.003--0.005 between epochs, against 0.026--0.032 before.
+We select the checkpoint with the highest mean validation AUROC over the last three epochs.
+Validation loss is a poor guide here.
+It is lowest within the first five epochs, while AUROC keeps rising for 10--20 more.
+
+\paragraph{Augmentation.}
+Each time a training sample is drawn, we shift the crop centre by up to 12.5\% of the crop side in any direction.
+We then mirror it with probability 0.5 and rotate it by a random angle.
+The crop is resampled bilinearly from the stored 20\,m image, and its heights are multiplied by a factor drawn from $U(0.7, 1.3)$.
+The gradients are computed last.
+Validation and test samples use a plain centred crop.
+A rotated, shifted crop must stay inside the stored pixels, whose centres reach 9.75\,m from the image centre.
+This requires $0.707\,(c - 0.5) + s \leq 9.75$\,m for a crop side $c$ and shift $s$, so 12\,m is the largest crop that allows full augmentation.
+The augmentation raised validation AUROC by 0.04--0.06 in every seed.
+
+\paragraph{Tuning.}
+All settings were chosen on validation at 12\,m, with three seeds per setting.
+We tried head learning rates of $10^{-4}$, $2 \times 10^{-4}$ and $5 \times 10^{-4}$, each with weight decay $10^{-4}$ or 0.05.
+The best setting led by less than its seed variation.
+Training from scratch underfit and stayed below the terrain-above baseline on validation (at most 0.697 \vs 0.706), so we set it aside.
+The crop sweep in \cref{sec:exp1} changes only the crop size.
+
+\paragraph{Earlier 20\,m model.}
+Our first model used the whole 20\,m image, quarter-turn and mirror augmentation, no weight averaging, selection by validation loss and weight decay $10^{-4}$.
+It reached .754\,$\pm$\,.014 on validation, .718\,$\pm$\,.022 on the Red River Gorge test and .653\,$\pm$\,.066 on Horseshoe (three seeds).
+We do not include it in \cref{tab:crop}, because its training differs in several ways at once.
+Any-angle rotation is also impossible at 20\,m, since a rotated crop would extend beyond the stored image.
+
+\subsection{Saliency maps and region flattening}
+\label{sec:app_flatten}
+
+% Sources: docs/results/model2d/v4_improvement/phase1/README.md (saliency, 3 seeds) and
+% phase5/flatten_summary.csv (flattening, 5 seeds; Tab. A1).
+
+\paragraph{Saliency maps.}
+Before flattening, we computed three kinds of saliency map for the 12\,m model.
+All explain the logit with respect to the gradient input, with flat ground (zero) as the reference.
+\emph{Occlusion}~\cite{zeiler2014visualizing} sets a 2\,m patch to zero and records the drop in the score.
+\emph{Integrated gradients}~\cite{sundararajan2017axiomatic} average the gradient over 64 steps from flat ground to the input.
+\emph{SmoothGrad}~\cite{smilkov2017smoothgrad} averages the gradient over 32 noisy copies of the input.
+We also repeated each method on a copy of the model with random weights~\cite{adebayo2018sanity}.
+A map is informative only if the trained model's map differs from the random one.
+
+\paragraph{What the maps show.}
+Unsigned maps failed this check.
+Both trained and random maps placed 74\% of their weight on the uphill half of the crop.
+This share reflects where the walls lie, since 73\% of the slope in a crop lies uphill of the point.
+SmoothGrad maps were also unstable: maps from two seeds barely agreed (Spearman 0.09).
+Signed occlusion maps did differ from the random model.
+After turning each map so uphill points up and averaging, slopes about 1--4\,m uphill raised the score across the whole crop width.
+This pattern motivated the region flattening test in \cref{sec:exp1_results}.
+
+\paragraph{Region flattening.}
+We estimate the uphill direction from the stored height image, smoothed with a Gaussian of standard deviation 2\,m and averaged over the 2.5\,m around the point.
+A line through the point, at right angles to this direction, divides the crop into uphill and downhill halves (\cref{fig:input}).
+Each region in \cref{fig:flatten} and \cref{tab:flatten} is set to zero, and every sample is scored again.
+As controls, we also flattened 2.5\,m discs centred 3.5\,m uphill and 3.5\,m downhill.
+These reached .763 and .779 on validation, close to the .766 for the point's own disc.
+The point's surroundings therefore matter no more than any other small patch.
+Flattening the uphill half also lowers the mean score from 0.54 to 0.33 on validation.
+Rising ground above a point thus makes the model more confident that the point is climbable.
+Flattened inputs lie outside the training distribution, so the size of each drop is only approximate.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig_2d_flatten.pdf}
+  \caption{\textbf{Region flattening removes one part of the terrain at a time.}
+    Slope of the input in \cref{fig:input}, intact and with each region set to flat ground (outlined).}
+  \label{fig:flatten}
+\end{figure}
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Flattened region & Val & RRG & Horseshoe & $\rho$ (val) \\
+    \midrule
+    nothing & .771\,$\pm$\,.009 & .742\,$\pm$\,.019 & .606\,$\pm$\,.024 & .73\,$\pm$\,.01 \\
+    point's 2.5\,m disc & .766\,$\pm$\,.004 & .742\,$\pm$\,.012 & .615\,$\pm$\,.037 & .72\,$\pm$\,.01 \\
+    downhill half & .728\,$\pm$\,.017 & .684\,$\pm$\,.017 & .582\,$\pm$\,.016 & .51\,$\pm$\,.04 \\
+    uphill half & .568\,$\pm$\,.028 & .611\,$\pm$\,.030 & .426\,$\pm$\,.050 & .14\,$\pm$\,.08 \\
+    beyond 2.5\,m & .564\,$\pm$\,.031 & .641\,$\pm$\,.025 & .588\,$\pm$\,.048 & .05\,$\pm$\,.05 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{The 12\,m model relies on the context uphill of a point, not the point itself.}
+    AUROC of ResNet-18 (12\,m crop; mean\,$\pm$\,s.d.\ over five seeds) with one region of each input flattened.
+    RRG: Red River Gorge test.
+    $\rho$: Spearman correlation with terrain above (validation).}
+  \label{tab:flatten}
+\end{table}
+
+\subsection{Larger backbones}
+\label{sec:app_backbones}
+
+% Source: docs/results/model2d/v4_improvement/phase3/README.md and backbone_summary.csv (3 seeds),
+% phase5/README.md (nano on Horseshoe, 5 seeds).
+
+We asked whether a deeper or more modern backbone learns more from the same data.
+We compared ResNet-18, ResNet-34 and ResNet-50 with ConvNeXt V2 atto and nano~\cite{woo2023convnextv2}, all pretrained on ImageNet.
+Each backbone was trained with the settings of \cref{sec:app_training} and head learning rates of $2 \times 10^{-4}$, $5 \times 10^{-4}$ and $10^{-3}$, with three seeds each.
+ConvNeXt models also used stochastic depth of 0.1.
+
+At 12\,m, no backbone beat ResNet-18 on validation (\cref{tab:backbones}).
+The larger models fit the training samples better, so the gap between training and validation AUROC grew.
+ConvNeXt V2 nano scored highest on the Red River Gorge test.
+That lead did not carry over to Horseshoe, where nano scored .602\,$\pm$\,.033, level with ResNet-18 (five seeds).
+At 5\,m, ResNet-18 again led on validation (.732), and both ConvNeXt models trailed by about 0.04.
+We therefore keep ResNet-18 throughout.
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Backbone & Params & Val & RRG & Train $-$ val \\
+    \midrule
+    ResNet-18 & 11.2\,M & \textbf{.774}\,$\pm$\,.004 & .741\,$\pm$\,.024 & .01 \\
+    ResNet-34 & 21.3\,M & .772\,$\pm$\,.007 & .748\,$\pm$\,.002 & .01 \\
+    ResNet-50 & 23.5\,M & .768\,$\pm$\,.015 & .748\,$\pm$\,.012 & .06 \\
+    ConvNeXt V2 atto & 3.4\,M & .757\,$\pm$\,.018 & .745\,$\pm$\,.013 & .06 \\
+    ConvNeXt V2 nano & 15.0\,M & .762\,$\pm$\,.007 & \textbf{.764}\,$\pm$\,.010 & .08 \\
+    \bottomrule
+  \end{tabular}
+  \caption{\textbf{Larger backbones fit the training data better but do not improve validation.}
+    AUROC at 12\,m, mean\,$\pm$\,s.d.\ over three seeds, at each backbone's best learning rate on validation.
+    RRG: Red River Gorge test.
+    Train $-$ val: training minus validation AUROC.}
+  \label{tab:backbones}
+\end{table}

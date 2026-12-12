@@ -1,0 +1,16 @@
+# Phase 0b run C: 12 m, shift + any angle + vertical stretch: effect of the new augmentation (C vs B)
+# Merged after a strategy file (full_discriminative or scratch); learning rates stay at the strategy's.
+# See docs/results/model2d/v4_improvement/PLAN.md and phase0/README.md.
+data:
+  name: v4
+  crop_m: 12
+augment: {rotate: any, flip: true, shift_frac: 0.125, stretch: [0.7, 1.3]}
+ema:
+  enabled: true
+  decay: 0.999
+selection:
+  rule: val_auroc_ma
+  window: 3
+output:
+  dir: v4_improvement/phase0
+  tag: 0b-C

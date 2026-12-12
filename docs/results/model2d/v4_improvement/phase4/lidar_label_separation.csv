@@ -1,0 +1,13 @@
+metric,label,auroc_rest,auroc_rrg,auroc_hcr_hand
+returns_per_m2,returns per m² (all),0.5402,0.5327,0.4315
+ground_per_m2,ground returns per m² (20 m block),0.5852,0.6362,0.632
+frac_no_return,share of cells with no return,0.471,0.4809,0.651
+frac_filled,share of cells with filled-in height,0.4464,0.4099,0.341
+steep_returns_per_m2,returns per m² on steep cells,0.528,0.5211,0.392
+steep_frac_filled,filled-in share on steep cells,0.4967,0.4862,0.477
+point_frac_filled,filled-in share within 2.5 m of the point,0.4419,0.4083,0.408
+frac_steep,share of steep cells (> 45°),0.3994,0.3858,0.427
+slope_mean,mean slope (°),0.4799,0.4698,0.319
+slope_p90,90th-percentile slope (°),0.7107,0.696,0.685
+relief_m,relief (m),0.6947,0.68,0.577
+terrain_above,terrain above the point (0-1),0.7512,0.7361,0.659

@@ -1,0 +1,10 @@
+# Phase 6: context dropout on the 12 m reference. Layer after phase0/reference.yaml.
+# Half the training samples have their input flattened beyond a random radius U(2.5, 6) m from the crop centre.
+# Settings fixed in advance (no search); see docs/results/model2d/v4_improvement/PLAN.md, Phase 6.
+context_dropout:
+  p: 0.5
+  r_min_m: 2.5
+  r_max_m: 6.0
+output:
+  dir: v4_improvement/phase6
+  tag: 6-ctxdrop
